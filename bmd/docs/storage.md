@@ -29,10 +29,22 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   Anything written to `/tmp`, `$HOME` or elsewhere on a cloud node is lost
   when the node goes.
 - **Start there.** The directory you submit from (an on-prem path) doesn't
-  exist on cloud nodes; Slurm then starts in `/tmp`. Until the `cli_filter`
-  does it for you: in a batch script `cd "/scratch/$SLURM_JOB_ID"` first,
-  with `#SBATCH -o /scratch/%j/slurm-%j.out`; interactively
-  `srun --chdir="/scratch/$SLURM_JOB_ID" ...`.
+  exist on cloud nodes; Slurm then logs `couldn't chdir ... going to /tmp`
+  and starts in `/tmp`. Until the `cli_filter` does it for you, start in
+  `/scratch` (it exists on every cloud node) and `cd` into the job's folder:
+
+  ```
+  #SBATCH --chdir=/scratch
+  #SBATCH -o /scratch/%j/slurm-%j.out
+  #SBATCH --open-mode=append
+  cd "/scratch/$SLURM_JOB_ID"
+  ```
+
+  Interactively: `srun --chdir="/scratch/$SLURM_JOB_ID" ...` from the
+  `salloc` shell, and `--chdir=/scratch` on any `srun --jobid ... --overlap`.
+- **Keep the log of every run:** a requeued job starts again with the same
+  output file, and Slurm empties it unless `--open-mode=append` is set (the
+  first run's lines, restored from the bucket, would be overwritten).
 - **`/mnt/shared` is read-only** on cloud nodes and has no `tmp`: it is
   the current data version, not the on-prem share.
 - **Inputs sent with `sbcast` make the round trip back:** they are in
@@ -42,7 +54,10 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   file half-written at copy time is copied half-written. After a requeue
   the job finds its last copied files in `/scratch/$SLURM_JOB_ID` again.
 - **Live logs** of a running job, from the login node:
-  `srun --jobid <id> --overlap tail -f /scratch/<id>/slurm-<id>.out`.
+  `srun --jobid <id> --overlap --chdir=/scratch tail -f /scratch/<id>/slurm-<id>.out`
+  (an extra step inside the job, on its node; Ctrl-C ends only the `tail`).
+  The pulled copy on-prem follows with `tail -F` (capital F: the file is
+  replaced, not appended), in chunks every 2-4 minutes.
 - **Results** appear in `<dest>/<user>/<jobid>/` on-prem within a few
   minutes, also while the job runs. They are kept there; the bucket copy is
   deleted after 30 days.
