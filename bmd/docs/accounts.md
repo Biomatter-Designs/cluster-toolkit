@@ -9,7 +9,7 @@ a key except Vault's own; everyone else gets 1-hour tokens from Vault.
 | `hpc-slurm-compute-node` | the cloud nodes themselves | read the config bucket and the data bucket; labels and tags (custom role `tagger`) |
 | `hpc-deployer` | deploys from the operator | instance templates, write the config bucket, Terraform state |
 | `hpc-packer` | image builds from the operator | build VMs and images |
-| `hpc-data-sync` | the data sync from the operator (bmd-ansible `hpc_data_sync`) | read the main data bucket, write the other regions' data buckets |
+| `hpc-data-sync` | the data sync from the operator (bmd-ansible `hpc_data_sync`) | copy the newest data version to the other regions' buckets, delete old versions in all of them |
 | `vault-gcp` | Vault | only create tokens for the accounts above that use them |
 
 | Bucket | Holds | Written by |

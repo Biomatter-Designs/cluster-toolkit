@@ -30,8 +30,10 @@ on-prem NFS ──(by hand for now)──► main bucket ──► hpc_data_sync
 The sync (bmd-ansible `hpc_data_sync`, run by hand or from Semaphore after
 publishing) copies the main bucket's newest ready version to each region
 that doesn't have it yet, bucket to bucket, `_READY` last (nodes only mount
-the newest, so older versions aren't copied). It never deletes:
-to drop files, publish a new version without them.
+the newest, so older versions aren't copied). Then it deletes old
+versions in every bucket, the main one too: each keeps its newest two
+(nodes that booted before the newest still have the one before mounted).
+To drop files, publish a new version without them.
 
 Each region has its own copy with the same layout inside:
 
