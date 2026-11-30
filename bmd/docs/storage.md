@@ -3,10 +3,11 @@
 > **Status: pilot in progress.** This page describes the agreed design; the
 > pilot runs in europe-west4 on `gcp-euw4-8c32rspot` with the CPU image, and
 > europe-west1 (`gcp-euw1-8c32rspot`) for the bucket copy. Done so
-> far: read-only data. Buckets `bmd-hpc-data-europe-west4` and
-> `-europe-west1` (copied by hand for now), mounted by bmd-ansible role
-> `hpc_cloud_storage_install` in the CPU and GPU images, tested on CPU
-> nodes in both regions. Job output is not started. Paths and intervals
+> far: read-only data. Buckets `bmd-hpc-data-europe-west4` (main, filled
+> by hand) and `-europe-west1` (copied by bmd-ansible `hpc_data_sync`),
+> mounted by role `hpc_cloud_storage_install` in the CPU and GPU images,
+> tested in both regions. Not yet: publishing from on-prem NFS into the
+> main bucket. Job output is not started. Paths and intervals
 > marked *TBD* are still open.
 
 Cloud nodes can't see on-prem storage, and a spot VM's disk is gone when it
@@ -21,10 +22,16 @@ is preempted. The design gives them three things:
 ## Read-only data
 
 ```
-on-prem NFS ──► Semaphore publish job ──► primary bucket ──► bmd-hpc-data-<region> (one per GPU region)
-                                                               │  versioned prefix, _READY written last
-                                          cloud node ◄──────────┘  gcsfuse, read-only, mounted by root
+on-prem NFS ──(by hand for now)──► main bucket ──► hpc_data_sync ──► bmd-hpc-data-<region> (every other region)
+                                   (europe-west4)                      │  versioned prefix, _READY written last
+                                                   cloud node ◄────────┘  gcsfuse, read-only, mounted by root
 ```
+
+The sync (bmd-ansible `hpc_data_sync`, run by hand or from Semaphore after
+publishing) copies the main bucket's newest ready version to each region
+that doesn't have it yet, bucket to bucket, `_READY` last (nodes only mount
+the newest, so older versions aren't copied). It never deletes:
+to drop files, publish a new version without them.
 
 Each region has its own copy with the same layout inside:
 

@@ -83,19 +83,22 @@ Also list the new name in bmd-ansible's `slurmctld_install` and
 ## Adding a region
 
 1. Outside (bmd-infra-terraform): the subnet in the region (same name as
-   the others), its data bucket (copy of the others, read for
-   `hpc-slurm-compute-node`), quota. On-prem: the office firewall and the
+   the others), its data bucket (copy of the others: Storage Object Viewer for
+   `hpc-slurm-compute-node`, Storage Object User for `hpc-data-sync`),
+   quota. On-prem: the office firewall and the
    VPN pass the new range to the controller and login node.
 2. bmd-ansible: an entry in `hpc_cloud_regions`
    (`inventory/group_vars/hpc/cloud.yml`), and one ufw rule each on the
    controller (6817) and login node (60001–63000) in their `host_vars`;
-   run both hosts' playbooks with the ufw tag.
+   run both hosts' playbooks with `--tags firewall`.
 3. Blueprint: `region_<short>`, `zone_<short>`, `data_bucket_<short>` and
    `node_metadata_<short>` in `vars`; a `network_<short>` module
    (`pre-existing-vpc` with `region`); node sets with `use:
    [network_<short>]`, `region`, `zone` and `metadata:
    $(vars.node_metadata_<short>)`.
-4. Copy the data into the new bucket (`_READY` last), then deploy as above.
+4. Fill the new bucket: run bmd-ansible's
+   `playbooks/infra/services/hpc_data_sync_playbook.yml` (it picks the
+   region up from `hpc_cloud_regions`), then deploy as above.
 
 ## Hyperdisk
 

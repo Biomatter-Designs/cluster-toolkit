@@ -9,13 +9,14 @@ a key except Vault's own; everyone else gets 1-hour tokens from Vault.
 | `hpc-slurm-compute-node` | the cloud nodes themselves | read the config bucket and the data bucket; labels and tags (custom role `tagger`) |
 | `hpc-deployer` | deploys from the operator | instance templates, write the config bucket, Terraform state |
 | `hpc-packer` | image builds from the operator | build VMs and images |
-| `vault-gcp` | Vault | only create tokens for the three accounts above that use them |
+| `hpc-data-sync` | the data sync from the operator (bmd-ansible `hpc_data_sync`) | read the main data bucket, write the other regions' data buckets |
+| `vault-gcp` | Vault | only create tokens for the accounts above that use them |
 
 | Bucket | Holds | Written by |
 |---|---|---|
 | `bmd-hpc-slurm-config` | the cluster config the nodes read at boot | the deployer |
 | `bmd-hpc-tfstate` | Terraform state (versioned) | the deployer |
-| `bmd-hpc-data-europe-west4` | read-only data for jobs ([storage.md](storage.md)); one such bucket per region | by hand for now |
+| `bmd-hpc-data-<region>` | read-only data for jobs ([storage.md](storage.md)), one per region; europe-west4 is the main one | main: by hand for now; others: `hpc-data-sync` |
 
 ## Why it's set up like this
 
