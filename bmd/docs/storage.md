@@ -7,10 +7,11 @@
 > by hand) and `-europe-west1` (copied by bmd-ansible `hpc_data_sync`),
 > mounted by role `hpc_cloud_storage_install` in the CPU and GPU images,
 > tested in both regions. Not yet: publishing from on-prem NFS into the
-> main bucket. Job output: the node side is written (copy script, 2-minute
-> timer, shutdown copy; results bucket `bmd-hpc-results`); the Prolog and
-> Epilog that drive it and the pull on the login node are not. Paths
-> marked *TBD* are still open.
+> main bucket. Job output: the node side (copy script, 2-minute timer,
+> shutdown copy; results bucket `bmd-hpc-results`) works, tested by hand;
+> the Prolog and Epilog that drive it are written (bmd-ansible
+> `slurmctld_install`); the pull on the login node and the `cli_filter`
+> are not. Paths marked *TBD* are still open.
 
 Cloud nodes can't see on-prem storage, and a spot VM's disk is gone when it
 is preempted. The design gives them three things:
@@ -83,7 +84,15 @@ Users only see files; no `gs://` in their tools.
 
 The node that runs the job copies it; nothing on-prem copies from nodes.
 The bucket mirrors the job's directory (files deleted locally go from the
-bucket too). A requeued job keeps its job id, so the Prolog on the new node
+bucket too). **Prolog and Epilog** (`prolog-scratch.sh`, `epilog-scratch.sh`, next to
+`slurm.conf` on the controller, pushed to every node by slurmctld) call
+the copy script; on-prem nodes skip them. The Prolog runs at allocation
+(`PrologFlags=Alloc`) and fails on purpose if the bucket can't be reached:
+the node drains and the job is requeued held, instead of starting a
+requeued job without its earlier output (the next copy would delete that
+output from the bucket). The Epilog never fails.
+
+A requeued job keeps its job id, so the Prolog on the new node
 finds its earlier output in the bucket and puts it back: a job that writes
 checkpoints resumes from the last one copied. Users should write a
 checkpoint under a temporary name and rename it when complete; a file
@@ -94,8 +103,8 @@ regions, a small egress cost). Lifecycle: deleted after 30 days, a safety
 net for results nobody pulled. `/scratch` is on the boot disk (64 GB CPU,
 128 GB GPU, minus the image).
 
-**Multi-node jobs:** every node has its own `/scratch/<jobid>`. The batch
-host copies to `<user>/<jobid>/`, every other node to
+**Multi-node jobs:** every node has its own `/scratch/<jobid>`. The job's
+alphabetically first node copies to `<user>/<jobid>/`, every other node to
 `<user>/<jobid>/_nodes/<hostname>/`. A directory shared by all nodes of a
 job isn't part of this (see the parked `-L sharedfs` idea).
 
