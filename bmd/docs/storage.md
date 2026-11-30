@@ -11,6 +11,8 @@
 > from on-prem NFS into the main bucket, the `cli_filter`. Paths marked
 > *TBD* are still open.
 
+Diagram: [storage.drawio](storage.drawio) (open in draw.io).
+
 Cloud nodes can't see on-prem storage, and a spot VM's disk is gone when it
 is preempted. Data reaches cloud jobs and comes back three ways:
 

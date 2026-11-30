@@ -1,0 +1,179 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="storage" name="Storage on cloud nodes">
+    <mxGraphModel dx="1500" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1520" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title -->
+        <mxCell id="title" value="&lt;b&gt;Storage on cloud nodes&lt;/b&gt; — hybrid Slurm cluster bmd-hpc (bmd-ansible + cluster-toolkit fork, bmd/docs/storage.md)" style="text;html=1;align=left;verticalAlign=middle;fontSize=16;" vertex="1" parent="1">
+          <mxGeometry x="20" y="10" width="1200" height="30" as="geometry" />
+        </mxCell>
+
+        <!-- Zones -->
+        <mxCell id="zone_onprem" value="ON-PREM" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacingLeft=10;fontStyle=1;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="20" y="50" width="560" height="820" as="geometry" />
+        </mxCell>
+        <mxCell id="zone_vpn" value="VPN&lt;br&gt;(classic, europe-west4,&lt;br&gt;static global routes)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;dashed=1;fontSize=11;verticalAlign=middle;horizontal=0;" vertex="1" parent="1">
+          <mxGeometry x="600" y="50" width="60" height="820" as="geometry" />
+        </mxCell>
+        <mxCell id="zone_gcp" value="GOOGLE CLOUD — project bmd-gcp-prod-main" style="rounded=1;arcSize=2;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacingLeft=10;fontStyle=1;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="680" y="50" width="820" height="820" as="geometry" />
+        </mxCell>
+
+        <!-- ON-PREM: login node -->
+        <mxCell id="login" value="hq-virt-slurm-login (login node)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;verticalAlign=top;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="90" width="520" height="370" as="geometry" />
+        </mxCell>
+        <mxCell id="user" value="&lt;b&gt;User&lt;/b&gt;&lt;br&gt;sbatch / salloc&lt;br&gt;salloc shell runs here" style="shape=mxgraph.basic.rect;rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="60" y="130" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="inputs" value="&lt;b&gt;On-prem files&lt;/b&gt;&lt;br&gt;/mnt/shared/tmp/&amp;lt;user&amp;gt;/...&lt;br&gt;(NFS)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="60" y="240" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="pull" value="&lt;b&gt;hpc-results-pull&lt;/b&gt;&lt;br&gt;root timer, every 2 min&lt;br&gt;(role hpc_results_pull)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="310" y="130" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="staging" value="&lt;b&gt;Staging&lt;/b&gt;&lt;br&gt;/var/lib/hpc-results-pull&lt;br&gt;(root only, mirrors the bucket)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="310" y="235" width="230" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="results_onprem" value="&lt;b&gt;Results&lt;/b&gt; &amp;lt;dest&amp;gt;/&amp;lt;user&amp;gt;/&amp;lt;jobid&amp;gt;/&lt;br&gt;test: /srv/cloud-results&lt;br&gt;later: /mnt/shared/tmp/cloud-results&lt;br&gt;user's, 0700 · nothing deleted" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="310" y="350" width="230" height="95" as="geometry" />
+        </mxCell>
+
+        <!-- ON-PREM: controller, operator, vault, admin -->
+        <mxCell id="ctrl" value="&lt;b&gt;hq-virt-slurm-ctrl&lt;/b&gt; (slurmctld)&lt;br&gt;prolog-scratch.sh · epilog-scratch.sh&lt;br&gt;next to slurm.conf, PrologFlags=Alloc&lt;br&gt;starts / deletes cloud VMs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="40" y="490" width="250" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="operator" value="&lt;b&gt;hq-virt-operator&lt;/b&gt;&lt;br&gt;Semaphore: hpc_data_sync&lt;br&gt;(by hand after publishing)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="310" y="490" width="250" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="vault" value="&lt;b&gt;Vault&lt;/b&gt; secrets.biomatter.com&lt;br&gt;1-hour Google tokens, no keys&lt;br&gt;AppRoles: slurm-controller, slurm-login, ansible" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="40" y="620" width="250" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="admin" value="&lt;b&gt;Admin&lt;/b&gt; publishes reference data&lt;br&gt;new vNNNN/, _READY written last&lt;br&gt;(console now, later from NFS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="310" y="620" width="250" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="&lt;b&gt;Rules&lt;/b&gt;&lt;br&gt;• users never get Google credentials (metadata server: root only)&lt;br&gt;• only /scratch/&amp;lt;jobid&amp;gt; comes back; /tmp, $HOME on nodes are lost&lt;br&gt;• root never follows links, never writes into a user's folder&lt;br&gt;• one way each: data in, results out" style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="40" y="730" width="520" height="120" as="geometry" />
+        </mxCell>
+
+        <!-- GCP: cloud node -->
+        <mxCell id="node" value="Cloud node gcp-8c32rspoteuw4-N (spot, image bmd-hpc-cpu / -gpu)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;verticalAlign=top;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="700" y="90" width="440" height="470" as="geometry" />
+        </mxCell>
+        <mxCell id="prolog" value="&lt;b&gt;Prolog&lt;/b&gt; (hpc-scratch-sync start)&lt;br&gt;mkdir /scratch/&amp;lt;jobid&amp;gt; for the user · restore after a requeue" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="720" y="130" width="400" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="scratch" value="&lt;b&gt;/scratch/&amp;lt;jobid&amp;gt;&lt;/b&gt;&lt;br&gt;user's, 0700, boot disk&lt;br&gt;the job works here" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="720" y="215" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="mnt" value="&lt;b&gt;/mnt/shared&lt;/b&gt;&lt;br&gt;gcsfuse, read-only&lt;br&gt;newest ready vNNNN&lt;br&gt;(mounted at boot)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="930" y="215" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="sync" value="&lt;b&gt;hpc-scratch-sync&lt;/b&gt;&lt;br&gt;timer every 2 min&lt;br&gt;+ copy at shutdown (preemption)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="720" y="335" width="190" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="epilog" value="&lt;b&gt;Epilog&lt;/b&gt; (finish)&lt;br&gt;last copy, then delete local" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="720" y="440" width="190" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="md" value="&lt;b&gt;Metadata server&lt;/b&gt;&lt;br&gt;root only (nftables)&lt;br&gt;node account hpc-slurm-compute-node" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="930" y="440" width="190" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- GCP: buckets -->
+        <mxCell id="data_euw4" value="&lt;b&gt;bmd-hpc-data-europe-west4&lt;/b&gt; (main)&lt;br&gt;v0002/ v0003/ … + _READY" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="110" width="290" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="data_euw1" value="&lt;b&gt;bmd-hpc-data-europe-west1&lt;/b&gt; (copy)&lt;br&gt;newest version, old ones deleted&lt;br&gt;(each bucket keeps its newest two)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="225" width="290" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="results" value="&lt;b&gt;bmd-hpc-results&lt;/b&gt; (europe-west4, all regions)&lt;br&gt;&amp;lt;user&amp;gt;/&amp;lt;jobid&amp;gt;/[_nodes/&amp;lt;host&amp;gt;/]&lt;br&gt;mirrors /scratch · deleted after 30 days" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="370" width="290" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="euw1node" value="europe-west1 nodes: same image,&lt;br&gt;mount their own region's bucket&lt;br&gt;(metadata hpc-data-bucket)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="600" width="290" height="70" as="geometry" />
+        </mxCell>
+
+        <!-- Edges: inputs -->
+        <mxCell id="e_sbcast" value="① sbcast (job inputs, per job)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d6b656;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="user" target="scratch">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="640" y="165" /><mxPoint x="640" y="260" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_inputs_user" value="reads" style="endArrow=classic;html=1;rounded=1;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="inputs" target="user">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Edges: reference data -->
+        <mxCell id="e_publish" value="② publish" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="admin" target="data_euw4">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="590" y="665" /><mxPoint x="590" y="70" /><mxPoint x="1335" y="70" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_datasync" value="③ hpc_data_sync: newest ready version, _READY last" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="data_euw1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_operator_sync" value="runs (token hpc-data-sync)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeColor=#6c8ebf;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="operator" target="data_euw1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="1160" y="540" /><mxPoint x="1160" y="268" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_mount" value="④ gcsfuse --only-dir vNNNN" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="mnt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="1025" y="150" /></Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Edges: outputs -->
+        <mxCell id="e_scratch_sync" value="changed files" style="endArrow=classic;html=1;rounded=1;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="scratch" target="sync">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sync_results" value="⑤ copy (2 min, shutdown)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="sync" target="results">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="1160" y="372" /><mxPoint x="1160" y="400" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_epilog_results" value="last copy" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#9673a6;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="epilog" target="results">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="1170" y="470" /><mxPoint x="1170" y="440" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_restore" value="restore after requeue" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeColor=#9673a6;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="results" target="prolog">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="1335" y="345" /><mxPoint x="1150" y="345" /><mxPoint x="1150" y="157" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_pull" value="⑥ every 2 min (token hpc-results-pull)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="results" target="pull">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="1335" y="590" /><mxPoint x="620" y="590" /><mxPoint x="620" y="110" /><mxPoint x="425" y="110" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_pull_staging" value="gcloud storage rsync (root)" style="endArrow=classic;html=1;rounded=1;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="pull" target="staging">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_staging_results" value="⑦ rsync written as the user" style="endArrow=classic;html=1;rounded=1;strokeWidth=2;strokeColor=#d6b656;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="staging" target="results_onprem">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Edges: control -->
+        <mxCell id="e_ctrl_node" value="pushes Prolog/Epilog (configless) · starts VMs" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeColor=#6c8ebf;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctrl" target="epilog">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="165" y="605" /><mxPoint x="815" y="605" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_vault_pull" value="token" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeColor=#b85450;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="vault" target="pull">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="30" y="665" /><mxPoint x="30" y="80" /><mxPoint x="480" y="80" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_vault_op" value="token" style="endArrow=classic;html=1;rounded=1;dashed=1;strokeColor=#b85450;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="vault" target="operator">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_md" value="token (root only)" style="endArrow=classic;html=1;rounded=1;dashed=1;strokeColor=#b85450;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="md" target="mnt">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
