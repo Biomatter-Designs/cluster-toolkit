@@ -20,7 +20,7 @@ is preempted. The design gives them three things:
 |---|---|
 | read-only data (datasets, DBs, models) | regional bucket, mounted read-only with gcsfuse on `/mnt/shared` |
 | job output that survives preemption | local disk `/scratch/<jobid>`, copied to a results bucket during the job |
-| results back on-prem | login node pulls them from the bucket into `/mnt/scratch/cloud-results/<user>/<jobid>/` |
+| results back on-prem | login node pulls them from the bucket into `/mnt/shared/tmp/cloud-results/<user>/<jobid>/` (test: `/srv/cloud-results` on the login node) |
 
 ## Read-only data
 
@@ -79,12 +79,20 @@ Users only see files; no `gs://` in their tools.
  shutdown hook (preemption, ~25 s)          ──►   last copy
  Epilog: final copy, delete local           ──►   (on failure: keep local, timer retries)
 
- login node (root timer) ◄── pull into /mnt/scratch/cloud-results/<user>/<jobid>/, delete bucket copy
+ login node (root timer, every 2 min) ◄── pull into <dest>/<user>/<jobid>/   (one way, nothing deleted)
 ```
 
 The node that runs the job copies it; nothing on-prem copies from nodes.
 The bucket mirrors the job's directory (files deleted locally go from the
-bucket too). **Prolog and Epilog** (`prolog-scratch.sh`, `epilog-scratch.sh`, next to
+bucket too). **The pull** (bmd-ansible `hpc_results_pull`, on the login node): every
+2 minutes the whole bucket, running and requeued jobs included, is copied
+to a root-only staging folder there, then into each user's folder by an
+rsync running as that user (root never writes into a folder a user
+controls). One way: nothing goes back, nothing is deleted on-prem; the
+bucket's 30-day lifecycle cleans the bucket. Live logs of a running job:
+`srun --jobid <id> --overlap tail -f /scratch/<id>/slurm-<id>.out`.
+
+**Prolog and Epilog** (`prolog-scratch.sh`, `epilog-scratch.sh`, next to
 `slurm.conf` on the controller, pushed to every node by slurmctld) call
 the copy script; on-prem nodes skip them. The Prolog runs at allocation
 (`PrologFlags=Alloc`) and fails on purpose if the bucket can't be reached:
