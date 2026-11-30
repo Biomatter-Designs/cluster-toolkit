@@ -1,26 +1,75 @@
 # Storage on cloud nodes
 
-> **Status: pilot in progress.** This page describes the agreed design; the
-> pilot runs in europe-west4 on `gcp-euw4-8c32rspot` with the CPU image, and
-> europe-west1 (`gcp-euw1-8c32rspot`) for the bucket copy. Done so
-> far: read-only data. Buckets `bmd-hpc-data-europe-west4` (main, filled
-> by hand) and `-europe-west1` (copied by bmd-ansible `hpc_data_sync`),
-> mounted by role `hpc_cloud_storage_install` in the CPU and GPU images,
-> tested in both regions. Not yet: publishing from on-prem NFS into the
-> main bucket. Job output: the node side (copy script, 2-minute timer,
-> shutdown copy; results bucket `bmd-hpc-results`) works, tested by hand;
-> the Prolog and Epilog that drive it are written (bmd-ansible
-> `slurmctld_install`); the pull on the login node and the `cli_filter`
-> are not. Paths marked *TBD* are still open.
+> **Status: pilot in progress.** The pilot runs in europe-west4 on
+> `gcp-euw4-8c32rspot` (CPU image), europe-west1 (`gcp-euw1-8c32rspot`)
+> for the bucket copy. Working and tested: read-only data in both regions
+> (buckets `bmd-hpc-data-europe-west4`, main, filled by hand, and
+> `-europe-west1`, copied by bmd-ansible `hpc_data_sync`); job output end to
+> end on the node (Prolog, 2-minute copy, requeue restore, Epilog). Being
+> tested: the pull to on-prem (bmd-ansible `hpc_results_pull`, into
+> `/srv/cloud-results` on the login node for now). Not yet: publishing
+> from on-prem NFS into the main bucket, the `cli_filter`. Paths marked
+> *TBD* are still open.
 
 Cloud nodes can't see on-prem storage, and a spot VM's disk is gone when it
-is preempted. The design gives them three things:
+is preempted. Data reaches cloud jobs and comes back three ways:
 
-| Need | How |
-|---|---|
-| read-only data (datasets, DBs, models) | regional bucket, mounted read-only with gcsfuse on `/mnt/shared` |
-| job output that survives preemption | local disk `/scratch/<jobid>`, copied to a results bucket during the job |
-| results back on-prem | login node pulls them from the bucket into `/mnt/shared/tmp/cloud-results/<user>/<jobid>/` (test: `/srv/cloud-results` on the login node) |
+| What | Path | Direction |
+|---|---|---|
+| **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; published as versions (by hand for now, later from NFS) | on-prem → cloud, by admins |
+| **A job's own inputs** | `sbcast` from the login node into `/scratch/<jobid>/` (below) | on-prem → cloud, per job, by the user |
+| **Outputs** | `/scratch/<jobid>/` → results bucket (every 2 min, at the end, at preemption) → login node pulls into `<dest>/<user>/<jobid>/` (test: `/srv/cloud-results`; later `/mnt/shared/tmp/cloud-results`) | cloud → on-prem, automatic |
+
+## For users
+
+- **Work in `/scratch/$SLURM_JOB_ID`.** It exists on every node of the job
+  from the start, is yours (0700), and is the only place that comes back.
+  Anything written to `/tmp`, `$HOME` or elsewhere on a cloud node is lost
+  when the node goes.
+- **Start there.** The directory you submit from (an on-prem path) doesn't
+  exist on cloud nodes; Slurm then starts in `/tmp`. Until the `cli_filter`
+  does it for you: in a batch script `cd "/scratch/$SLURM_JOB_ID"` first,
+  with `#SBATCH -o /scratch/%j/slurm-%j.out`; interactively
+  `srun --chdir="/scratch/$SLURM_JOB_ID" ...`.
+- **`/mnt/shared` is read-only** on cloud nodes and has no `tmp`: it is
+  the current data version, not the on-prem share.
+- **Inputs sent with `sbcast` make the round trip back:** they are in
+  `/scratch/<jobid>/`, so they are copied to the bucket and pulled on-prem
+  like output. Delete big inputs in the job when done.
+- **Checkpoints:** write to a temporary name and rename when complete; a
+  file half-written at copy time is copied half-written. After a requeue
+  the job finds its last copied files in `/scratch/$SLURM_JOB_ID` again.
+- **Live logs** of a running job, from the login node:
+  `srun --jobid <id> --overlap tail -f /scratch/<id>/slurm-<id>.out`.
+- **Results** appear in `<dest>/<user>/<jobid>/` on-prem within a few
+  minutes, also while the job runs. They are kept there; the bucket copy is
+  deleted after 30 days.
+
+## Job inputs: sbcast
+
+`sbcast` sends a file from where the job's shell runs to every node of the
+job, through Slurm (login node → slurmd on the node, over the VPN), written
+as the user. Nothing to set up.
+
+```
+salloc -p gcp-euw4-8c32rspot -N1 -t 2:00:00          # shell stays on the login node
+sbcast -f /mnt/shared/tmp/me/input.tar "/scratch/$SLURM_JOB_ID/input.tar"
+srun tar -C "/scratch/$SLURM_JOB_ID" -xf "/scratch/$SLURM_JOB_ID/input.tar"
+srun --chdir="/scratch/$SLURM_JOB_ID" ./my-simulation
+```
+
+- **Interactive:** from the `salloc` shell (it runs on the login node, so
+  it sees on-prem files).
+- **Batch:** a batch script runs on the cloud node and can't see on-prem
+  files, so `sbcast` is run from the login node against the running job:
+  `sbcast --jobid <id> file /scratch/<id>/file`; the script waits until its
+  input is there (e.g. a marker file sent last).
+- **One file per call:** tar folders first. Several calls in parallel
+  (`&`, then `wait`) use the uplink better than one. `-C lz4` compresses.
+- **No resume, no cache:** a broken transfer starts again, and every job
+  sends its inputs again. Speed is the office uplink's.
+- For big inputs reused by many jobs, the data bucket (`/mnt/shared`) is
+  the better place.
 
 ## Read-only data
 
