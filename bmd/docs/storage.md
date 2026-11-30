@@ -7,7 +7,9 @@
 > by hand) and `-europe-west1` (copied by bmd-ansible `hpc_data_sync`),
 > mounted by role `hpc_cloud_storage_install` in the CPU and GPU images,
 > tested in both regions. Not yet: publishing from on-prem NFS into the
-> main bucket. Job output is not started. Paths and intervals
+> main bucket. Job output: the node side is written (copy script, 2-minute
+> timer, shutdown copy; results bucket `bmd-hpc-results`); the Prolog and
+> Epilog that drive it and the pull on the login node are not. Paths
 > marked *TBD* are still open.
 
 Cloud nodes can't see on-prem storage, and a spot VM's disk is gone when it
@@ -17,7 +19,7 @@ is preempted. The design gives them three things:
 |---|---|
 | read-only data (datasets, DBs, models) | regional bucket, mounted read-only with gcsfuse on `/mnt/shared` |
 | job output that survives preemption | local disk `/scratch/<jobid>`, copied to a results bucket during the job |
-| results back on-prem | login node pulls them from the bucket into the results path (*TBD*) |
+| results back on-prem | login node pulls them from the bucket into `/mnt/scratch/cloud-results/<user>/<jobid>/` |
 
 ## Read-only data
 
@@ -72,15 +74,39 @@ Users only see files; no `gs://` in their tools.
  ───────────                                      ──────
  Prolog: create /scratch/<jobid> (user, 0700),
          restore from bucket if requeued    ◄──
- timer, every N min (TBD)                   ──►   copy
- shutdown hook (preemption)                 ──►   last copy
- Epilog: final copy, delete local           ──►   (retry; keep local on failure)
+ timer, every 2 min                         ──►   copy
+ shutdown hook (preemption, ~25 s)          ──►   last copy
+ Epilog: final copy, delete local           ──►   (on failure: keep local, timer retries)
 
- login node (root timer) ◄── pull into <results path>/<user>/<jobid>/, delete bucket copy
+ login node (root timer) ◄── pull into /mnt/scratch/cloud-results/<user>/<jobid>/, delete bucket copy
 ```
 
-A requeued job keeps its job id, so it finds its earlier output in the
-bucket. Symlinks are never followed.
+The node that runs the job copies it; nothing on-prem copies from nodes.
+The bucket mirrors the job's directory (files deleted locally go from the
+bucket too). A requeued job keeps its job id, so the Prolog on the new node
+finds its earlier output in the bucket and puts it back: a job that writes
+checkpoints resumes from the last one copied. Users should write a
+checkpoint under a temporary name and rename it when complete; a file
+half-written at copy time is copied half-written.
+
+One bucket for all regions, in europe-west4 (euw1 nodes write across
+regions, a small egress cost). Lifecycle: deleted after 30 days, a safety
+net for results nobody pulled. `/scratch` is on the boot disk (64 GB CPU,
+128 GB GPU, minus the image).
+
+**Multi-node jobs:** every node has its own `/scratch/<jobid>`. The batch
+host copies to `<user>/<jobid>/`, every other node to
+`<user>/<jobid>/_nodes/<hostname>/`. A directory shared by all nodes of a
+job isn't part of this (see the parked `-L sharedfs` idea).
+
+**Root copying from a user's directory:** a user could put a symlink to
+`/etc/slurm/slurm.key` in their scratch and have root upload it into their
+results. The copy (`hpc-scratch-sync`, bmd-ansible
+`hpc_cloud_storage_install`) therefore opens every directory and file
+relative to its parent without following links, skips symlinks and
+anything but regular files, and copies only files owned by the job's user.
+A restore fills a new root-owned directory and hands it to the user only
+when done.
 
 **Defaults for users:** a `cli_filter` (Lua) on the login node sets
 `--chdir=/scratch/%j` and `--output=/scratch/%j/slurm-%j.out` for jobs on
@@ -92,7 +118,9 @@ cloud nodes. It runs as the user, so it's a convenience, not a control.
 
 Users never get Google credentials: the metadata server is blocked for
 non-root users by an nftables table of its own (DNS and NTP stay open). Only root on the node copies to and from
-buckets. Users are kept apart by Unix ownership, the same as on-prem.
+buckets. `hpc-slurm-compute-node` has Storage Object User on the results
+bucket, so root on any cloud node could read every user's results there;
+the same as root on any node reading users' files anyway. Users are kept apart by Unix ownership, the same as on-prem.
 
 ## Why not ...
 
