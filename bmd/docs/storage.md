@@ -3,9 +3,11 @@
 > **Status: pilot in progress.** This page describes the agreed design; the
 > pilot runs in europe-west4 on `gcp-euw4-8c32rspot` with the CPU image, and
 > europe-west1 (`gcp-euw1-8c32rspot`) for the bucket copy. Done so
-> far: the data bucket `bmd-hpc-data-europe-west4`; the node side of its
-> mount is written (bmd-ansible role `hpc_cloud_storage_install`), the image
-> not built yet. Paths and intervals marked *TBD* are still open.
+> far: read-only data. Buckets `bmd-hpc-data-europe-west4` and
+> `-europe-west1` (copied by hand for now), mounted by bmd-ansible role
+> `hpc_cloud_storage_install` in the CPU and GPU images, tested on CPU
+> nodes in both regions. Job output is not started. Paths and intervals
+> marked *TBD* are still open.
 
 Cloud nodes can't see on-prem storage, and a spot VM's disk is gone when it
 is preempted. The design gives them three things:
@@ -42,9 +44,10 @@ read-only for everyone: `gs://<bucket>/v0001/datasets/x` is
 (`/mnt/shared/{datasets,db,models}`), but on cloud nodes all of
 `/mnt/shared` is read-only and there is no `/mnt/shared/tmp`: jobs write to
 `/scratch/<jobid>`.
-A new version reaches only nodes that boot after it is published. If the
-mount fails the node still joins (for now, to keep troubleshooting
-simple); `journalctl -u hpc-data-mount` on the node says why.
+A new version reaches only nodes that boot after it is published. slurmd
+starts only after the mount: if it fails, the node never registers, the
+controller marks it down after `ResumeTimeout` and the job is requeued;
+`journalctl -u hpc-data-mount` on the node says why.
 
 Bucket settings: regional, Standard, uniform access, public access
 prevention, hierarchical namespace, no versioning, no soft delete (the data
