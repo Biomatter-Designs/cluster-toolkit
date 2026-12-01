@@ -42,7 +42,7 @@
         </mxCell>
 
         <!-- ON-PREM: controller, operator, vault, admin -->
-        <mxCell id="ctrl" value="&lt;b&gt;hq-virt-slurm-ctrl&lt;/b&gt; (slurmctld)&lt;br&gt;prolog-scratch.sh · epilog-scratch.sh&lt;br&gt;next to slurm.conf, PrologFlags=Alloc&lt;br&gt;starts / deletes cloud VMs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+        <mxCell id="ctrl" value="&lt;b&gt;hq-virt-slurm-ctrl&lt;/b&gt; (slurmctld)&lt;br&gt;prolog-scratch.sh · epilog-scratch.sh, PrologFlags=Alloc&lt;br&gt;burst_buffer.lua → hpc-bb-stage (job inputs)&lt;br&gt;/mnt/shared/tmp read-only · starts / deletes cloud VMs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
           <mxGeometry x="40" y="490" width="250" height="100" as="geometry" />
         </mxCell>
         <mxCell id="operator" value="&lt;b&gt;hq-virt-operator&lt;/b&gt;&lt;br&gt;Semaphore: hpc_data_sync&lt;br&gt;(by hand after publishing)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
@@ -54,7 +54,7 @@
         <mxCell id="admin" value="&lt;b&gt;Admin&lt;/b&gt; publishes reference data&lt;br&gt;new vNNNN/, _READY written last&lt;br&gt;(console now, later from NFS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
           <mxGeometry x="310" y="620" width="250" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="legend" value="&lt;b&gt;Rules&lt;/b&gt;&lt;br&gt;• users never get Google credentials (metadata server: root only)&lt;br&gt;• only /scratch/&amp;lt;jobid&amp;gt; comes back; /tmp, $HOME on nodes are lost&lt;br&gt;• root never follows links, never writes into a user's folder&lt;br&gt;• one way each: data in, results out" style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="legend" value="&lt;b&gt;Rules&lt;/b&gt;&lt;br&gt;• users never get Google credentials (metadata server: root only)&lt;br&gt;• only /scratch/&amp;lt;jobid&amp;gt; comes back; /tmp, $HOME on nodes are lost&lt;br&gt;• root never follows links, never writes into a user's folder&lt;br&gt;• _inputs/ never comes back&lt;br&gt;• one way each: data and inputs in, results out" style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="40" y="730" width="520" height="120" as="geometry" />
         </mxCell>
 
@@ -62,7 +62,7 @@
         <mxCell id="node" value="Cloud node gcp-8c32rspoteuw4-N (spot, image bmd-hpc-cpu / -gpu)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;verticalAlign=top;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="700" y="90" width="440" height="470" as="geometry" />
         </mxCell>
-        <mxCell id="prolog" value="&lt;b&gt;Prolog&lt;/b&gt; (hpc-scratch-sync start)&lt;br&gt;mkdir /scratch/&amp;lt;jobid&amp;gt; for the user · restore after a requeue" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+        <mxCell id="prolog" value="&lt;b&gt;Prolog&lt;/b&gt; (hpc-scratch-sync start)&lt;br&gt;mkdir /scratch/&amp;lt;jobid&amp;gt; for the user · restore after a requeue&lt;br&gt;unpack inputs into _inputs/ (tar as the user)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
           <mxGeometry x="720" y="130" width="400" height="55" as="geometry" />
         </mxCell>
         <mxCell id="scratch" value="&lt;b&gt;/scratch/&amp;lt;jobid&amp;gt;&lt;/b&gt;&lt;br&gt;user's, 0700, boot disk&lt;br&gt;the job works here" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
@@ -96,7 +96,7 @@
         </mxCell>
 
         <!-- Edges: inputs -->
-        <mxCell id="e_sbcast" value="① sbcast (job inputs, per job)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d6b656;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="user" target="scratch">
+        <mxCell id="e_sbcast" value="① sbcast (inputs by hand)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d6b656;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="user" target="scratch">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="640" y="165" /><mxPoint x="640" y="260" /></Array>
           </mxGeometry>
@@ -168,6 +168,25 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="e_vault_op" value="token" style="endArrow=classic;html=1;rounded=1;dashed=1;strokeColor=#b85450;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="vault" target="operator">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="inputs_bucket" value="&lt;b&gt;bmd-hpc-inputs&lt;/b&gt; (europe-west4, all regions)&lt;br&gt;&amp;lt;user&amp;gt;/&amp;lt;fingerprint&amp;gt;.tar.zst · _jobs/&amp;lt;jobid&amp;gt;.json&lt;br&gt;unused 7 days → removed (controller)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="490" width="290" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="e_stage_read" value="read as the user (tar)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="inputs" target="ctrl">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_stage_up" value="⑧ #BB_LUA stage_in, job pending: one archive per version, 400/800 Mbit/s (token hpc-inputs-stage)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctrl" target="inputs_bucket">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="660" y="580" /><mxPoint x="660" y="594" /><mxPoint x="1335" y="594" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_inputs_node" value="⑨ Prolog unpacks (node account, read)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="inputs_bucket" target="prolog">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="1160" y="537" /><mxPoint x="1160" y="157" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_vault_ctrl" value="token" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeColor=#b85450;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="vault" target="ctrl">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e_md" value="token (root only)" style="endArrow=classic;html=1;rounded=1;dashed=1;strokeColor=#b85450;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="md" target="mnt">

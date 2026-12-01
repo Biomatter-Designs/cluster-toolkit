@@ -74,6 +74,12 @@ vars:
   # job scratch (/scratch/<jobid>) there. See bmd/docs/storage.md.
   results_bucket:
 
+  # Inputs bucket, one for all regions (bmd-hpc-inputs, created outside).
+  # Passed to every node as metadata hpc-inputs-bucket; the Prolog unpacks
+  # a job's inputs from it into /scratch/<jobid>/_inputs/ (the controller
+  # sends them: burst buffer). See bmd/docs/storage.md.
+  inputs_bucket:
+
   # Start of every cloud node name: <node_name_prefix>-<nodeset name>-<n>,
   # e.g. gcp-l4g24r-0. slurm-gcp calls it the cluster name, but it is not
   # Slurm's ClusterName: in hybrid mode our own slurm.conf sets that, and
@@ -132,10 +138,11 @@ vars:
   # Node metadata. Project-wide SSH keys would create local users with sudo
   # on the nodes (Google's guest agent); our images have the ansible account
   # and our users instead. OS Login is turned off with enable_oslogin. The
-  # results bucket is the same for every region.
+  # results and inputs buckets are the same for every region.
   node_metadata:
     block-project-ssh-keys: "TRUE"
     hpc-results-bucket: $(vars.results_bucket)
+    hpc-inputs-bucket: $(vars.inputs_bucket)
   # The same plus the region's data bucket; each nodeset takes its region's.
   node_metadata_euw4: $(merge(vars.node_metadata, {"hpc-data-bucket" = vars.data_bucket_euw4}))
   node_metadata_euw1: $(merge(vars.node_metadata, {"hpc-data-bucket" = vars.data_bucket_euw1}))

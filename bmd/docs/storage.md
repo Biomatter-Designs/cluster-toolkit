@@ -8,8 +8,10 @@
 > end on the node (Prolog, 2-minute copy, requeue restore, Epilog). Being
 > tested: the pull to on-prem (bmd-ansible `hpc_results_pull`, into
 > `/srv/cloud-results` on the login node for now). Not yet: publishing
-> from on-prem NFS into the main bucket, the `cli_filter`. Paths marked
-> *TBD* are still open.
+> from on-prem NFS into the main bucket, the `cli_filter`. Job inputs
+> (`#BB_LUA stage_in`): the controller's side works (sent to the inputs
+> bucket while the job is pending); unpacking on the node needs the next
+> images. Paths marked *TBD* are still open.
 
 Diagram: [storage.drawio](storage.drawio) (open in draw.io).
 
@@ -19,7 +21,7 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 | What | Path | Direction |
 |---|---|---|
 | **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; published as versions (by hand for now, later from NFS) | on-prem → cloud, by admins |
-| **A job's own inputs** | `sbcast` from the login node into `/scratch/<jobid>/` (below) | on-prem → cloud, per job, by the user |
+| **A job's own inputs** | `#BB_LUA stage_in` in the job script: the controller sends the folder to the inputs bucket while the job is pending, the node unpacks it into `/scratch/<jobid>/_inputs/` (below). By hand: `sbcast` | on-prem → cloud, per job, by the user |
 | **Outputs** | `/scratch/<jobid>/` → results bucket (every 2 min, at the end, at preemption) → login node pulls into `<dest>/<user>/<jobid>/` (test: `/srv/cloud-results`; later `/mnt/shared/tmp/cloud-results`) | cloud → on-prem, automatic |
 
 ## For users
@@ -47,9 +49,10 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   first run's lines, restored from the bucket, would be overwritten).
 - **`/mnt/shared` is read-only** on cloud nodes and has no `tmp`: it is
   the current data version, not the on-prem share.
-- **Inputs sent with `sbcast` make the round trip back:** they are in
-  `/scratch/<jobid>/`, so they are copied to the bucket and pulled on-prem
-  like output. Delete big inputs in the job when done.
+- **Inputs:** `#BB_LUA stage_in` lines (below) put them in
+  `$HPC_INPUTS/<name>/` (`/scratch/<jobid>/_inputs/`), which is never
+  copied back. Inputs sent with `sbcast` into `/scratch/<jobid>/` do make
+  the round trip back like output; delete big ones in the job when done.
 - **Checkpoints:** write to a temporary name and rename when complete; a
   file half-written at copy time is copied half-written. After a requeue
   the job finds its last copied files in `/scratch/$SLURM_JOB_ID` again.
@@ -62,7 +65,60 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   minutes, also while the job runs. They are kept there; the bucket copy is
   deleted after 30 days.
 
-## Job inputs: sbcast
+## Job inputs: `#BB_LUA stage_in`
+
+One line per input folder in the job script; Slurm sends them before the
+job starts, and the job finds them in `$HPC_INPUTS`:
+
+```
+#!/bin/bash -l
+#SBATCH -p gcp-euw4-8c32rspot
+#SBATCH --chdir=/scratch
+#SBATCH -o /scratch/%j/slurm-%j.out
+#BB_LUA stage_in /mnt/shared/tmp/me/projectA            # → $HPC_INPUTS/projectA/
+#BB_LUA stage_in /mnt/shared/tmp/me/params  p2          # second word: the name in $HPC_INPUTS
+cd "/scratch/$SLURM_JOB_ID"
+my-tool "$HPC_INPUTS/projectA/input.pdb" --params "$HPC_INPUTS/p2/run.yaml"
+```
+
+- **What happens:** while the job is pending (reason `BurstBufferStageIn`),
+  the controller packs each folder as you (`tar`, with your rights),
+  compresses it (`zstd`) and uploads it to `gs://bmd-hpc-inputs` as one
+  archive. When the node starts, the Prolog unpacks it, again as you, into
+  `/scratch/<jobid>/_inputs/<name>/`. A requeued job gets them again.
+- **Sent once per version:** an unchanged folder is found in the bucket and
+  not sent again, also by 1000 jobs at once. Any change to the folder
+  means the whole folder is sent again (one archive, no partial updates).
+- **Wait a minute after editing** inputs before `sbatch`: the controller
+  may see the old files for up to a minute (NFS caching) and send the old
+  version without complaint.
+- **Limits, on purpose:**
+  - **100 GB per folder** before compression. Cloud nodes have little
+    disk, and moving large data sets to the cloud is not supported. Large
+    reference data belongs in the data bucket (`/mnt/shared`, ask the
+    admins).
+  - Only folders under **`/mnt/shared/tmp`**; links are followed, but must
+    stay inside it. At most **10** lines per job.
+  - One upload at a time for the whole cluster, capped at 400 Mbit/s
+    Mon–Fri 08–18 and 800 Mbit/s otherwise. An upload has about an hour:
+    roughly 165 GB compressed in office hours, 330 GB at night. Text
+    (PDB, CSV) shrinks 3–5×; already compressed data (`.gz`, images,
+    model weights) doesn't.
+  - Jobs only on on-prem partitions send nothing; the lines are ignored.
+- **Errors:** a bad line rejects the job at `sbatch` with the reason. A
+  failed send holds the job with the reason in `squeue` / `scontrol show
+  job` (e.g. `projectA: ... is 140G, limit 100G`); fix it, `scancel`,
+  submit again. If the node can't unpack the inputs, the job is requeued
+  and held, and the node is drained for the admins to look at.
+- **Who sees what:** your folder is read only by your own processes;
+  archives are under your name in the bucket, and only your job's node
+  unpacks them, as you. Root on the controller and on cloud nodes could
+  read them, as root can read your files anywhere.
+
+Admin side: bmd-ansible `roles/hpc_inputs_stage` (controller) and
+`hpc-scratch-sync start` (node, `roles/hpc_cloud_storage_install`).
+
+## Job inputs by hand: sbcast
 
 `sbcast` sends a file from where the job's shell runs to every node of the
 job, through Slurm (login node → slurmd on the node, over the VPN), written
@@ -203,18 +259,17 @@ Users never get Google credentials: the metadata server is blocked for
 non-root users by an nftables table of its own (DNS and NTP stay open). Only root on the node copies to and from
 buckets. `hpc-slurm-compute-node` has Storage Object User on the results
 bucket, so root on any cloud node could read every user's results there;
-the same as root on any node reading users' files anyway. Users are kept apart by Unix ownership, the same as on-prem.
+the same as root on any node reading users' files anyway. The same goes for
+the inputs bucket (nodes can read it; the controller's `hpc-inputs-stage`
+token, root only, can write it). Users are kept apart by Unix ownership, the same as on-prem.
 
 ## Why not ...
 
-- **Slurm burst buffer (`#BB stage_in/stage_out`, `burst_buffer/lua`).**
-  The Lua hooks run in slurmctld on the controller, not on the node, so
-  they can't reach the node's local disk. Stage-in runs before the job
-  starts, when the cloud VM may not exist yet. Stage-out runs once at the
-  end; after a preemption the VM and its disk are already gone, and there's
-  no periodic copy. A requeued job lands on a new VM with nothing restored.
-  It would also need bucket credentials on the controller. Burst buffers
-  assume an always-up shared filesystem; we have per-node disk.
+- **Slurm burst buffer for outputs (`stage_out`).** Used for inputs only
+  (above): its hooks run on the controller before the job starts, which
+  suits sending inputs to a bucket. For outputs it doesn't fit: stage-out
+  runs once at the end, after a preemption the VM and its disk are already
+  gone, and there's no periodic copy.
 - **Shared filesystem (Filestore etc.).** Cost per region, no cross-region.
 - **rsync to an on-prem share in Prolog/Epilog.** Output lost on
   preemption; nodes would need on-prem write access.
