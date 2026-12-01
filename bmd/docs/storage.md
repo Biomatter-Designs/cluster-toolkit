@@ -9,9 +9,9 @@
 > tested: the pull to on-prem (bmd-ansible `hpc_results_pull`, into
 > `/srv/cloud-results` on the login node for now). Not yet: publishing
 > from on-prem NFS into the main bucket, the `cli_filter`. Job inputs
-> (`#BB_LUA stage_in`): the controller's side works (sent to the inputs
-> bucket while the job is pending); unpacking on the node needs the next
-> images. Paths marked *TBD* are still open.
+> (`#BB_LUA stage_in`): working end to end (jobs 368, 369); requeue, many
+> jobs, arrays and large inputs not tested yet. Paths marked *TBD* are
+> still open.
 
 Diagram: [storage.drawio](storage.drawio) (open in draw.io).
 
@@ -252,6 +252,107 @@ when done.
 `gcp*` partitions, unless the user set them. Without it, a cloud job starts
 in the submit directory (usually the on-prem home), which doesn't exist on
 cloud nodes. It runs as the user, so it's a convenience, not a control.
+
+## Follow one job: where to look
+
+For "my job didn't get its inputs" or "my results aren't there". One job
+with an input, from `sbatch` to the end; each step names where to look and
+what good looks like. `<id>` is the job ID, `<user>` its user, `<node>` from
+`squeue -j <id> -o %N`.
+
+**1. Submit (login node).** `sbatch` runs `slurm_bb_job_process` in
+`burst_buffer.lua` inside slurmctld: the `#BB_LUA` lines' text only. A bad
+line fails `sbatch` with `stage_in: ...`; no job is created.
+
+```
+scontrol show job <id> | grep -iE 'reason|burst'
+```
+
+`BurstBuffer=` shows the lines; `BurstBufferState=` moves through
+`staging-in` (our upload runs; job PENDING, reason `BurstBufferStageIn`) →
+`staged-in` → `pre-run` (node allocated, VM booting) → `running` →
+`post-run` → `teardown` → `complete`. Only `staging-in` does real work.
+Stuck in `staging-in` or held: step 2's log has the reason.
+
+**2. Stage-in (controller).** slurmctld runs `slurm_bb_data_in` →
+`sudo -n hpc-bb-stage in <id> <uid> <script>` as `slurm`.
+
+```
+grep hpc-bb-stage /var/log/slurm/slurmctld.log | tail     # job <id>: 1 input(s) ready: <name>
+grep hpc-bb-stage /var/log/auth.log | tail -n 3           # slurm ran it through sudo, the exact arguments
+```
+
+The helper reads the folder as the user, fingerprints it, and either finds
+the archive (`already there`) or uploads it (one at a time, 400/800 Mbit/s).
+Working files: `/run/hpc-bb-stage/` (cached token, locks),
+`/var/lib/hpc-bb-stage/seen/` (last use per archive).
+
+**3. Inputs bucket (controller).** The archive and the job's manifest:
+
+```
+sudo hpc-bb-stage check        # also refreshes the cached token
+sudo bash -c 'RCLONE_CONFIG=/dev/null RCLONE_GCS_BUCKET_POLICY_ONLY=true RCLONE_GCS_ACCESS_TOKEN=$(jq -r .token /run/hpc-bb-stage/token.json) rclone lsl :gcs:bmd-hpc-inputs'
+sudo bash -c 'RCLONE_CONFIG=/dev/null RCLONE_GCS_BUCKET_POLICY_ONLY=true RCLONE_GCS_ACCESS_TOKEN=$(jq -r .token /run/hpc-bb-stage/token.json) rclone cat :gcs:bmd-hpc-inputs/_jobs/<id>.json'
+```
+
+```
+gs://bmd-hpc-inputs/
+├── <user>/<fingerprint>.tar.zst    one per folder version, shared by all jobs using it
+└── _jobs/<id>.json                 per job: user, uid, name → archive
+```
+
+**4. Prolog (node, as root).** `hpc-scratch-sync start`: creates
+`/scratch/<id>`, restores earlier output if the job was requeued, unpacks
+each input as the user into `_inputs/<name>/`, registers the job for the
+copy, hands the folder to the user.
+
+```
+sudo journalctl -t hpc-prolog | tail     # <id>: input <name> unpacked from gs://bmd-hpc-inputs/<user>/<fingerprint>.tar.zst
+sudo cat /var/lib/hpc-scratch-sync/<id>.json
+```
+
+As the user, from the login node, while it runs:
+`srun --jobid <id> --overlap --chdir=/scratch ls -la /scratch/<id> /scratch/<id>/_inputs`.
+A failure here drains the node and requeues the job, held; the log says why.
+
+**5. Copy back (node).** `hpc-scratch-sync.timer` every 2 min (after the
+last run ended): changed files of every registered job to the results
+bucket, `_inputs/` skipped, deletions mirrored.
+
+```
+systemctl list-timers hpc-scratch-sync.timer
+sudo journalctl -u hpc-scratch-sync | tail
+sudo gcloud storage ls -l gs://bmd-hpc-results/<user>/<id>/      # no _inputs/
+```
+
+**6. Pull (login node).** `hpc-results-pull.timer` every 2 min: bucket →
+root's staging copy → `<dest>/<user>/<id>/`, written by the user's own
+rsync.
+
+```
+sudo journalctl -u hpc-results-pull | tail     # pulled ... or failed at step: ...
+ls -la /srv/cloud-results/<user>/<id>/         # the user's, 0600/0700, node's mtimes
+```
+
+A line written by the job is here after at most about 4 minutes.
+
+**7. End.** The Epilog (`hpc-scratch-sync finish`, `journalctl -t
+hpc-epilog` on the node) makes the last copy, then deletes `/scratch/<id>`
+with its inputs. Slurm deletes the idle VM later. On the controller,
+`hpc-bb-stage-cleanup.timer` (hourly, `journalctl -u hpc-bb-stage-cleanup`)
+removes the job's manifest once it has left `squeue` (and is over an hour
+old), and archives no live job names, 7 days after their last use.
+
+**Who cleans what:**
+
+| What | Cleaned by | When |
+|---|---|---|
+| inputs bucket: manifests, archives | controller, `hpc-bb-stage cleanup`, hourly | manifest: job gone from `squeue`, over 1 h old; archive: 7 days unused. Bucket lifecycle 60 days as a backstop |
+| `/scratch/<id>` on the node, `_inputs/` included | Epilog | job end, after the last copy |
+| the node | Slurm (suspend) | idle for a while |
+| results bucket | bucket lifecycle | 30 days after last write |
+| on-prem results (`<dest>/<user>/`) | only the user | never automatically |
+| on-prem input folders (`/mnt/shared/tmp`) | only the user | never; the controller only reads them |
 
 ## Who can read what
 
