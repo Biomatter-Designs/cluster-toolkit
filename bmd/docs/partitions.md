@@ -5,7 +5,7 @@ stays the default; cloud partitions are chosen with `-p`.
 
 | Partition | Region | Machine | CPUs in Slurm | Boot disk | Spot | Max nodes |
 |---|---|---|---|---|---|---|
-| `gcp-euw4-8c32rspot` | europe-west4 | n2-standard-8 (4 cores, 32 GB) | 8 | pd-balanced | yes | 2 |
+| `gcp-euw4-8c32rspot` | europe-west4 | n2-standard-8 (4 cores, 32 GB) | 8 | pd-balanced | yes | 10 |
 | `gcp-euw4-16c64rspot` | europe-west4 | n4-standard-16 (8 cores, 64 GB) | 16 | Hyperdisk Balanced, 32000 IOPS, 1000 MiB/s | yes | 2 |
 | `gcp-euw4-l4g24r` | europe-west4 | g2-standard-8 (1× L4 24 GB, 4 cores, 32 GB) | 8 | pd-balanced | no | 10 |
 | `gcp-euw4-l4g24rspot` | europe-west4 | as `gcp-euw4-l4g24r` | 8 | pd-balanced | yes | 10 |
