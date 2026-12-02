@@ -15,8 +15,9 @@ describes how it is built.
 > `/srv/cloud-results` on the login node for now). Not yet: publishing
 > from on-prem NFS into the main bucket, the `cli_filter`. Job inputs
 > (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
-> tasks), 4 uploads at once, 5 GB inputs; one shared read-only copy per
-> node not tested on a node yet; requeue not tested yet. Paths marked *TBD* are
+> tasks), 4 uploads at once, 5 GB inputs, one shared read-only copy per
+> node (8-task array, 2026-12-02: 4 tasks starting in the same second on
+> one node, one unpack, three reuses); requeue not tested yet. Paths marked *TBD* are
 > still open.
 
 Diagram: [running-jobs.drawio](running-jobs.drawio) (open in draw.io).
