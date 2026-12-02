@@ -293,45 +293,239 @@ cloud nodes. It runs as the user, so it's a convenience, not a control.
 
 ## Follow one job: where to look
 
-For "my job didn't get its inputs" or "my results aren't there". One job
-with an input, from `sbatch` to the end; each step names where to look and
-what good looks like. `<id>` is the job ID, `<user>` its user, `<node>` from
-`squeue -j <id> -o %N`.
+This section walks one cloud job with an input folder from `sbatch` to the
+end. Each step says what is happening behind the scenes, how you can see
+it, what a good result looks like and what to do when it doesn't. You need
+nothing beyond a shell on the login node; the admin part at the end is for
+when a step fails and the reason isn't clear.
 
-**1. Submit (login node).** `sbatch` runs `slurm_bb_job_process` in
-`burst_buffer.lua` inside slurmctld: the `#BB_LUA` lines' text only. A bad
-line fails `sbatch` with `stage_in: ...`; no job is created.
-
-```
-scontrol show job <id> | grep -iE 'reason|burst'
-```
-
-`BurstBuffer=` shows the lines; `BurstBufferState=` moves through
-`staging-in` (our upload runs; job PENDING, reason `BurstBufferStageIn`) →
-`staged-in` → `pre-run` (node allocated, VM booting) → `running` →
-`post-run` → `teardown` → `complete`. Only `staging-in` does real work.
-Stuck in `staging-in` or held: step 2's log has the reason.
-
-**2. Stage-in (controller).** slurmctld runs `slurm_bb_data_in` →
-`sudo -n hpc-bb-stage in <id> <uid> <script>` as `slurm`.
+### The big picture
 
 ```
-grep hpc-bb-stage /var/log/slurm/slurmctld.log | tail     # job <id>: 1 input(s) ready: <name>
-grep hpc-bb-stage /var/log/auth.log | tail -n 3           # slurm ran it through sudo, the exact arguments
+            you submit        job waits          node starts      job runs              job ends
+            ──────────        ─────────          ───────────      ────────              ────────
+squeue:                       PD                 CF               R                     (gone)
+
+controller  checks the        sends your input
+            #BB_LUA lines     folder to the
+                              cloud (once per
+                              folder version)
+
+cloud node                                       creates          copies /scratch/<id>  last copy, then
+                                                 /scratch/<id>,   to the cloud every    deletes
+                                                 unpacks inputs   2 minutes             /scratch/<id>
+
+login node                                                        results appear in /srv/cloud-results/<you>/<id>/
+                                                                  (also while the job still runs)
 ```
 
-The helper reads the folder as the user, fingerprints it, and either finds
-the archive (`already there`) or uploads it (one at a time, 400/800 Mbit/s).
-Working files: `/run/hpc-bb-stage/` (cached token, locks),
-`/var/lib/hpc-bb-stage/seen/` (last use per archive).
+`squeue` shows the job's state in the `ST` column. The ones you'll see on
+cloud partitions:
 
-**3. Inputs bucket (controller).** The archive and the job's manifest:
+| `ST` | Means | Typical time |
+|---|---|---|
+| `PD` (pending) | waiting: for its inputs to be sent, or for a free node | inputs: seconds if unchanged since the last job, else size ÷ about 50 MB/s in office hours |
+| `CF` (configuring) | a cloud VM is being started for the job | 1-3 minutes |
+| `R` (running) | your script runs on the cloud node | your job |
+| `CG` (completing) | the job ended; the last copy of `/scratch` is being made | seconds |
+
+### The example job
+
+A folder with one file, and a job that reads it and writes one result.
+Paste on the login node, as yourself; it fills in your user name:
 
 ```
-sudo hpc-bb-stage check        # also refreshes the cached token
-sudo bash -c 'RCLONE_CONFIG=/dev/null RCLONE_GCS_BUCKET_POLICY_ONLY=true RCLONE_GCS_ACCESS_TOKEN=$(jq -r .token /run/hpc-bb-stage/token.json) rclone lsl :gcs:bmd-hpc-inputs'
-sudo bash -c 'RCLONE_CONFIG=/dev/null RCLONE_GCS_BUCKET_POLICY_ONLY=true RCLONE_GCS_ACCESS_TOKEN=$(jq -r .token /run/hpc-bb-stage/token.json) rclone cat :gcs:bmd-hpc-inputs/_jobs/<id>.json'
+mkdir -p /mnt/shared/tmp/$USER/bbdemo
+echo "hello from on-prem" > /mnt/shared/tmp/$USER/bbdemo/hello.txt
+cat > bbdemo.sh <<EOF
+#!/bin/bash
+#SBATCH -p gcp-euw4-8c32rspot
+#SBATCH -t 10
+#SBATCH --chdir=/scratch
+#SBATCH -o /scratch/%j/out.txt
+#BB_LUA stage_in /mnt/shared/tmp/$USER/bbdemo
+cd "/scratch/\$SLURM_JOB_ID"
+cat "\$HPC_INPUTS/bbdemo/hello.txt"
+echo "hello back from \$(hostname)" > result.txt
+sleep 300
+EOF
+cat bbdemo.sh
 ```
+
+The `#SBATCH` lines are options for Slurm: partition, time limit in
+minutes, the folder the job starts in, and where the job's printed output
+goes. The `#BB_LUA stage_in` line is ours: "send this folder with the
+job". Slurm doesn't expand variables in these lines, so the path must be
+written out; the `cat > bbdemo.sh` above does that for you. The `sleep`
+only keeps the job running long enough to look at it.
+
+### 1. Submit
+
+```
+id=$(sbatch --parsable bbdemo.sh); echo "job $id"
+```
+
+`--parsable` makes `sbatch` print only the job ID, so it lands in `$id`
+and every command below works as written in the same shell.
+
+Before the job is even created, the controller checks the `#BB_LUA` lines
+(only their text, not the folder yet). A bad line means no job: `sbatch`
+fails at once with a message containing `stage_in:` and the reason, for
+example the folder is not under `/mnt/shared/tmp`, or two inputs have the
+same name. Fix the line and submit again.
+
+### 2. Waiting for the inputs
+
+```
+squeue -j $id
+scontrol show job $id | grep -E 'JobState|Reason|BurstBuffer'
+```
+
+Good, while the folder is being sent:
+
+```
+   JobState=PENDING Reason=BurstBufferStageIn ...
+   BurstBuffer=#BB_LUA stage_in /mnt/shared/tmp/you/bbdemo
+   BurstBufferState=staging-in
+```
+
+What happens: the controller lists your folder (as you, with your
+rights), and if this exact version is already in the inputs bucket, it's
+done in seconds. Otherwise it packs and compresses the folder and uploads
+it as one archive. Only one upload runs at a time for the whole cluster,
+so a big upload from someone else makes you wait too.
+
+`BurstBufferState` then moves on by itself: `staged-in` (inputs are in the
+cloud) → `pre-run` (a node is being started) → `running` → `post-run` →
+`teardown` → `complete`. Only `staging-in` does real work; the rest are
+Slurm's bookkeeping.
+
+If it goes wrong, the job stays `PENDING` but is **held**, and `Reason`
+carries our message, e.g. `.../bbdemo is 140.0G, limit 100.0G` or
+`Permission denied`. A held job never starts by itself. Fix the cause,
+then `scancel $id` and submit again. Common reasons are in the table under
+"When something goes wrong" below.
+
+### 3. The node starts
+
+```
+squeue -j $id
+```
+
+The job is `CF` while a cloud VM is created for it (1-3 minutes; longer
+if Google has no spot capacity, then Slurm retries by itself). When the VM
+is up, before your script runs, the node prepares the job's folder:
+
+- creates `/scratch/<id>/` (yours only, mode 0700);
+- if the job ran before and was requeued, puts back what it had written;
+- downloads your input archive and unpacks it, as you, into
+  `/scratch/<id>/_inputs/bbdemo/`. `$HPC_INPUTS` in your job points to
+  `/scratch/<id>/_inputs`.
+
+If this fails, the job goes back to `PD`, held, with reason
+`launch failed requeued held`, and the node is taken out of use for the
+admins to look at. That's not something you can fix; send the admins the
+job ID.
+
+### 4. The job runs
+
+```
+squeue -j $id                      # ST is R, NODELIST shows the node, e.g. gcp-8c32rspoteuw4-0
+srun --jobid $id --overlap --chdir=/scratch ls -la /scratch/$id /scratch/$id/_inputs/bbdemo
+srun --jobid $id --overlap --chdir=/scratch cat /scratch/$id/out.txt
+```
+
+`srun --jobid $id --overlap` runs one command inside your running job, on
+its node, and prints the result on the login node. That's how you look
+into `/scratch` on a cloud node: you can't `ssh` there. Good:
+
+```
+/scratch/1234:
+drwx------ ... you  ... .
+drwxr-xr-x ... root ... _inputs
+-rw-r--r-- ... you  ... out.txt
+-rw-r--r-- ... you  ... result.txt
+/scratch/1234/_inputs/bbdemo:
+-rw-r--r-- ... you  ... hello.txt
+```
+
+and `out.txt` contains `hello from on-prem`. To follow the output live:
+`srun --jobid $id --overlap --chdir=/scratch tail -f /scratch/$id/out.txt`
+(Ctrl-C stops only the `tail`, not the job).
+
+While the job runs, the node copies everything in `/scratch/<id>/` that
+changed to the results bucket every 2 minutes, except `_inputs/`.
+
+### 5. Results on-prem
+
+```
+ls -la /srv/cloud-results/$USER/$id/
+cat /srv/cloud-results/$USER/$id/out.txt /srv/cloud-results/$USER/$id/result.txt
+```
+
+The login node fetches results from the bucket every 2 minutes, so a file
+written on the node shows up here within about 4 minutes, while the job
+is still running too. Good: `out.txt` and `result.txt`, owned by you, no
+`_inputs`. Your inputs never come back; you still have the originals.
+
+`/srv/cloud-results` is the test location; the final one is not decided
+yet.
+
+### 6. The end
+
+```
+sacct -j $id -o JobID,State,ExitCode,Elapsed,NodeList
+```
+
+Good: `COMPLETED` and `0:0`. The node makes a last copy of
+`/scratch/<id>/`, then deletes it, inputs included. The VM is deleted by
+Slurm after a few idle minutes. A few minutes later the final files are in
+`/srv/cloud-results/$USER/$id/`, and they stay there until you delete
+them. In the cloud: the results bucket keeps its copy 30 days; your input
+archive stays 7 days after the last job used it, so jobs submitted again
+with the same folder don't send it again.
+
+`FAILED` with an exit code other than `0:0` means your script returned an
+error: look at `out.txt`. A job that couldn't start for storage reasons
+doesn't show up as `FAILED`, it stays held (steps 2 and 3).
+
+### When something goes wrong
+
+| What you see | Means | Do |
+|---|---|---|
+| `sbatch` fails, message has `stage_in:` | a `#BB_LUA` line is wrong | fix the line as the message says, submit again |
+| `PD`, held, reason mentions `not inside`, `leads to`, `contains a link to` | the folder, or a link in it, points outside `/mnt/shared/tmp` | copy the files in, instead of linking them |
+| `PD`, held, reason `... limit 100.0G` | folder too big | send less; big shared data goes into the data bucket (`/mnt/shared`, ask the admins) |
+| `PD`, held, reason `Permission denied` | you can't read something in your own folder | `chmod`/`chown` it, `scancel`, submit again |
+| `PD`, held, reason `inputs changed while being sent` | files changed during the upload | wait for whatever writes them, `scancel`, submit again |
+| `PD`, held, other reason (`Vault`, `token`, `403`) | a problem on the admin side | send the admins the job ID |
+| `PD` with `BurstBufferStageIn` for a long time | a big folder is uploading, or others' uploads are queued first | wait; `scontrol show job $id` shows if it's still `staging-in` |
+| `PD`, held, `launch failed requeued held` | the node couldn't prepare the job (step 3) | send the admins the job ID |
+| `R`, but `$HPC_INPUTS/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
+| no `/srv/cloud-results/$USER/$id/` | not fetched yet (up to 4 min) or output not under `/scratch/<id>/` | wait; check `-o` and `--chdir` in the script |
+
+### For admins: the same job from the inside
+
+The commands, by host, with what good looks like. `1234` stands for the
+job ID.
+
+| Step | Where, as | Look at | Good |
+|---|---|---|---|
+| 1 | controller | `burst_buffer.lua` (`slurm_bb_job_process`), runs inside slurmctld at `sbatch` | only rejects with `stage_in: ...` |
+| 2 | controller, root | `grep hpc-bb-stage /var/log/slurm/slurmctld.log \| tail` | `job 1234: 1 input(s) ready: bbdemo` |
+| 2 | controller, root | `grep hpc-bb-stage /var/log/auth.log \| tail -n 3` | `slurm` ran `/usr/local/sbin/hpc-bb-stage in 1234 ...` through sudo |
+| 2 | controller, root | `/run/hpc-bb-stage/` (token, locks), `/var/lib/hpc-bb-stage/seen/` (last use per archive) | |
+| 2 | controller, root | `sudo hpc-bb-stage check` | `check OK: wrote, read and deleted ...` (also refreshes the token) |
+| 2 | controller, root | `sudo bash -c 'RCLONE_CONFIG=/dev/null RCLONE_GCS_BUCKET_POLICY_ONLY=true RCLONE_GCS_ACCESS_TOKEN=$(jq -r .token /run/hpc-bb-stage/token.json) rclone lsl :gcs:bmd-hpc-inputs'` | `<user>/<fingerprint>.tar.zst` and `_jobs/1234.json` |
+| 3 | node, root | `journalctl -t hpc-prolog \| tail` | `1234: input bbdemo unpacked from gs://bmd-hpc-inputs/<user>/<fingerprint>.tar.zst` |
+| 3 | node, root | `cat /var/lib/hpc-scratch-sync/1234.json` | the job is registered for the copy |
+| 4 | node, root | `systemctl list-timers hpc-scratch-sync.timer`, `journalctl -u hpc-scratch-sync \| tail` | runs every 2 min, no errors |
+| 4 | node, root | `gcloud storage ls -l gs://bmd-hpc-results/<user>/1234/` | the job's files, no `_inputs/` |
+| 5 | login node, root | `journalctl -u hpc-results-pull \| tail` | `pulled ...`, not `failed at step: ...` |
+| 6 | node, root | `journalctl -t hpc-epilog \| tail` | last copy, `/scratch/1234` deleted |
+| 6 | controller, root | `journalctl -u hpc-bb-stage-cleanup \| tail` | the job's manifest removed once it left `squeue` (and is over 1 h old) |
+
+Inputs bucket layout:
 
 ```
 gs://bmd-hpc-inputs/
@@ -339,47 +533,9 @@ gs://bmd-hpc-inputs/
 └── _jobs/<id>.json                 per job: user, uid, name → archive
 ```
 
-**4. Prolog (node, as root).** `hpc-scratch-sync start`: creates
-`/scratch/<id>`, restores earlier output if the job was requeued, unpacks
-each input as the user into `_inputs/<name>/`, registers the job for the
-copy, hands the folder to the user.
-
-```
-sudo journalctl -t hpc-prolog | tail     # <id>: input <name> unpacked from gs://bmd-hpc-inputs/<user>/<fingerprint>.tar.zst
-sudo cat /var/lib/hpc-scratch-sync/<id>.json
-```
-
-As the user, from the login node, while it runs:
-`srun --jobid <id> --overlap --chdir=/scratch ls -la /scratch/<id> /scratch/<id>/_inputs`.
-A failure here drains the node and requeues the job, held; the log says why.
-
-**5. Copy back (node).** `hpc-scratch-sync.timer` every 2 min (after the
-last run ended): changed files of every registered job to the results
-bucket, `_inputs/` skipped, deletions mirrored.
-
-```
-systemctl list-timers hpc-scratch-sync.timer
-sudo journalctl -u hpc-scratch-sync | tail
-sudo gcloud storage ls -l gs://bmd-hpc-results/<user>/<id>/      # no _inputs/
-```
-
-**6. Pull (login node).** `hpc-results-pull.timer` every 2 min: bucket →
-root's staging copy → `<dest>/<user>/<id>/`, written by the user's own
-rsync.
-
-```
-sudo journalctl -u hpc-results-pull | tail     # pulled ... or failed at step: ...
-ls -la /srv/cloud-results/<user>/<id>/         # the user's, 0600/0700, node's mtimes
-```
-
-A line written by the job is here after at most about 4 minutes.
-
-**7. End.** The Epilog (`hpc-scratch-sync finish`, `journalctl -t
-hpc-epilog` on the node) makes the last copy, then deletes `/scratch/<id>`
-with its inputs. Slurm deletes the idle VM later. On the controller,
-`hpc-bb-stage-cleanup.timer` (hourly, `journalctl -u hpc-bb-stage-cleanup`)
-removes the job's manifest once it has left `squeue` (and is over an hour
-old), and archives no live job names, 7 days after their last use.
+The Prolog failing drains the node (`sinfo -R` shows the reason); the job
+is requeued and held. After fixing: `scontrol update nodename=<node>
+state=resume`, then `scontrol release <id>`.
 
 **Who cleans what:**
 
