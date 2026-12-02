@@ -1,4 +1,9 @@
-# Storage on cloud nodes
+# Running jobs in the cloud
+
+How to run Slurm jobs on the cloud partitions (`gcp-...`), get your input
+files to them and your results back, and what to look at when something
+doesn't work. The first part is for users; "For admins" at the end
+describes how it is built.
 
 > **Status: pilot in progress.** The pilot runs in europe-west4 on
 > `gcp-euw4-8c32rspot` (CPU image), europe-west1 (`gcp-euw1-8c32rspot`)
@@ -13,7 +18,7 @@
 > jobs, arrays and large inputs not tested yet. Paths marked *TBD* are
 > still open.
 
-Diagram: [storage.drawio](storage.drawio) (open in draw.io).
+Diagram: [running-jobs.drawio](running-jobs.drawio) (open in draw.io).
 
 Cloud nodes can't see on-prem storage, and a spot VM's disk is gone when it
 is preempted. Data reaches cloud jobs and comes back three ways:
@@ -50,7 +55,7 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 - **`/mnt/shared` is read-only** on cloud nodes and has no `tmp`: it is
   the current data version, not the on-prem share. Big files read fast
   from it; indexes, databases and many small files don't: copy or unpack
-  those to `/scratch/$SLURM_JOB_ID` first ("Read speed" below).
+  those to `/scratch/$SLURM_JOB_ID` first ("Reading shared data" below).
 - **Inputs:** `#BB_LUA stage_in` lines (below) put them in
   `$HPC_INPUTS/<name>/` (`/scratch/<jobid>/_inputs/`), which is never
   copied back. Anything else you put into `/scratch/<jobid>/` makes the
@@ -117,102 +122,21 @@ my-tool "$HPC_INPUTS/projectA/input.pdb" --params "$HPC_INPUTS/p2/run.yaml"
   unpacks them, as you. Root on the controller and on cloud nodes could
   read them, as root can read your files anywhere.
 
-Admin side: bmd-ansible `roles/hpc_inputs_stage` (controller) and
-`hpc-scratch-sync start` (node, `roles/hpc_cloud_storage_install`).
+## Reading shared data (`/mnt/shared`)
 
-## Read-only data
+`/mnt/shared` on a cloud node is the data bucket of that node's region:
+datasets, databases and models the admins published, read-only, at the
+same paths as on-prem (`/mnt/shared/datasets/...`). There is no
+`/mnt/shared/tmp` on cloud nodes; your own inputs come with
+`#BB_LUA stage_in` (above).
 
-```
-on-prem NFS ──(by hand for now)──► main bucket ──► hpc_data_sync ──► bmd-hpc-data-<region> (every other region)
-                                   (europe-west4)                      │  versioned prefix, _READY written last
-                                                   cloud node ◄────────┘  gcsfuse, read-only, mounted by root
-```
-
-The sync (bmd-ansible `hpc_data_sync`, run by hand or from Semaphore after
-publishing) copies the main bucket's newest ready version to each region
-that doesn't have it yet, bucket to bucket, `_READY` last (nodes only mount
-the newest, so older versions aren't copied). Then it deletes old
-versions in every bucket, the main one too: each keeps its newest two
-(nodes that booted before the newest still have the one before mounted).
-To drop files, publish a new version without them.
-
-Each region has its own copy with the same layout inside:
-
-```
-gs://bmd-hpc-data-<region>/v0001/{datasets,db,models}/...
-                           v0001/_READY        ← written last; nodes use the newest ready version
-```
-
-Nodes don't derive the bucket from their region: the blueprint passes it
-as node metadata (`hpc-data-bucket`, from `vars.data_bucket_<region>` via
-`node_metadata_<region>`, per nodeset), and the
-mount reads that. The region in the name is only for people.
-
-At boot the node mounts the newest ready version on `/mnt/shared`,
-read-only for everyone: `gs://<bucket>/v0001/datasets/x` is
-`/mnt/shared/datasets/x`. The paths match the on-prem NFS shares
-(`/mnt/shared/{datasets,db,models}`), but on cloud nodes all of
-`/mnt/shared` is read-only and there is no `/mnt/shared/tmp`: jobs write to
-`/scratch/<jobid>`.
-A new version reaches only nodes that boot after it is published. slurmd
-starts only after the mount: if it fails, the node never registers, the
-controller marks it down after `ResumeTimeout` and the job is requeued;
-`journalctl -u hpc-data-mount` on the node says why.
-
-Bucket settings: regional, Standard, uniform access, public access
-prevention, hierarchical namespace, no versioning, no soft delete (the data
-can be rebuilt from NFS). `hpc-slurm-compute-node` has Storage Object
-Viewer on it, nothing more.
-
-Users only see files; no `gs://` in their tools.
-
-### Read speed
-
-Measured 2026-12-02, the same test on both: the data bucket over gcsfuse
-on `gcp-euw4-8c32rspot` (n2-standard-8), and for comparison a Filestore
-share (Regional tier, europe-west4, 120 MiB/s read and 12,000 read IOPS
-provisioned) over NFS 4.1 on n2 nodes of another cluster in the same VPC.
-Random test data; on 10 nodes every node reads the same files at the same
-time. Per node: slowest-fastest node.
-
-| Read | Bucket, 1 node | Filestore, 1 node | Bucket, 10 nodes: total (per node) | Filestore, 10 nodes: total (per node) | Better |
-|---|---|---|---|---|---|
-| one big file, 1 reader, 16 MiB blocks | 226 MB/s | 189 MB/s | **1,918 MB/s** (192-260) | 455 MB/s (46-47) | bucket, 4× at 10 nodes |
-| one file, 128 KiB blocks (`cp`, `cat`) | **223 MB/s** | 75 MB/s | **2,147 MB/s** (215-264) | 453 MB/s (45-48) | bucket, 3-5× |
-| 8 files, 8 readers per node | **1,458 MB/s** | 517 MB/s | **10,077 MB/s** (1,009-1,583) | 403 MB/s (40-50) | bucket, 3× / 25× |
-| small files (100 KiB), 1 reader per node | 26 files/s | **152 files/s** | 386 files/s (39) | **1,188 files/s** (119) | Filestore, 3-6× |
-| small files, 16 readers per node | 415 files/s | **1,733 files/s** | **6,137 files/s** (614-628) | 3,031 files/s (303-305) | Filestore on 1 node, bucket on 10 |
-| random 4 KiB reads, 1 thread per node | 20/s (49 ms each) | **414/s (2.4 ms)** | 203/s (20-22) | **3,716/s** (374-472) | Filestore, 18-20× |
-| `ls -lR` (stat each file) | **2,395 files/s** | 728 files/s | (2,256-2,628) | (722-5,391) | bucket, 3× |
-
-What the numbers show:
-
-- **The bucket scales, Filestore doesn't.** Each node gets its own
-  bandwidth from GCS: 10 nodes read 10× as much as one, and each node as
-  fast as alone. Filestore's throughput is one fixed amount shared by all
-  clients: 10 nodes got about 450 MB/s together, 46 MB/s each, and more
-  nodes would get less each. Its provisioned 120 MiB/s (126 MB/s) is the
-  sustained figure; everything above it came from Filestore's own cache
-  (the same files had been read shortly before).
-- **Filestore is better for small and random reads.** Every read gcsfuse
-  can't answer from its metadata cache is a request to GCS, about 40-50 ms
-  each; over NFS it's 2-7 ms. Parallel readers hide most of it for small
-  files (16 readers: 15× faster on the bucket), not for random reads in one
-  file.
-- **The bucket's metadata is fast** (`ls`, `stat`): a published version
-  never changes, so nodes cache it for good.
-- On that NFS mount, programs reading in 128 KiB blocks got 40% of what
-  16 MiB blocks got: the kernel's default NFS read-ahead (128 KiB) is too
-  small. gcsfuse reads ahead on its own and doesn't care.
-- **Cost:** the bucket costs its storage, and reads inside the region are
-  free. Filestore costs its provisioned capacity, used or not, and more
-  speed means a bigger instance. It's one region only; the bucket is
-  copied per region already (`hpc_data_sync`).
-
-Chosen: the bucket. Its weak spot, small and random reads, has a cheap way
-around (below); Filestore's, the fixed total speed, doesn't.
-
-What follows for jobs:
+How fast it is depends on how you read. Behind it is Google's object
+storage: every file opened and every read that isn't cached is a request
+of about 40-50 ms. Big files stream fast (about 220 MB/s per reader,
+1.5 GB/s per node with 8 readers), and every node gets that speed no
+matter how many run at once. Small files and random reads are slow
+(about 25-40 files or 20 random reads per second per reader). Measured
+numbers, and a comparison with Filestore: [../tests/read-speed.md](../tests/read-speed.md).
 
 - **Big files** (FASTA, models, archives): read them directly from
   `/mnt/shared`, from as many nodes as needed.
@@ -221,75 +145,10 @@ What follows for jobs:
   sequential and fast (200+ MB/s, about 1 GB/s with several copies at
   once); after that, reads are local disk speed. The node's disk limits the
   size.
-- **Many small files:** keep them as one archive in the bucket and unpack
-  to `/scratch`, or read them in parallel (`xargs -P16`).
-
-Not used, kept as an option: gcsfuse's file cache on the local disk
-(downloads a file whole on first read, so later random reads are local),
-at the cost of scratch space.
-
-## Job output
-
-```
- node (root)                                      bucket gs://bmd-hpc-results/<user>/<jobid>/
- ───────────                                      ──────
- Prolog: create /scratch/<jobid> (user, 0700),
-         restore from bucket if requeued    ◄──
- timer, every 2 min                         ──►   copy
- shutdown hook (preemption, ~25 s)          ──►   last copy
- Epilog: final copy, delete local           ──►   (on failure: keep local, timer retries)
-
- login node (root timer, every 2 min) ◄── pull into <dest>/<user>/<jobid>/   (one way, nothing deleted)
-```
-
-The node that runs the job copies it; nothing on-prem copies from nodes.
-The bucket mirrors the job's directory (files deleted locally go from the
-bucket too). **The pull** (bmd-ansible `hpc_results_pull`, on the login node): every
-2 minutes the whole bucket, running and requeued jobs included, is copied
-to a root-only staging folder there, then into each user's folder by an
-rsync running as that user (root never writes into a folder a user
-controls). One way: nothing goes back, nothing is deleted on-prem; the
-bucket's 30-day lifecycle cleans the bucket. Live logs of a running job:
-`srun --jobid <id> --overlap tail -f /scratch/<id>/slurm-<id>.out`.
-
-**Prolog and Epilog** (`prolog-scratch.sh`, `epilog-scratch.sh`, next to
-`slurm.conf` on the controller, pushed to every node by slurmctld) call
-the copy script; on-prem nodes skip them. The Prolog runs at allocation
-(`PrologFlags=Alloc`) and fails on purpose if the bucket can't be reached:
-the node drains and the job is requeued held, instead of starting a
-requeued job without its earlier output (the next copy would delete that
-output from the bucket). The Epilog never fails.
-
-A requeued job keeps its job id, so the Prolog on the new node
-finds its earlier output in the bucket and puts it back: a job that writes
-checkpoints resumes from the last one copied. Users should write a
-checkpoint under a temporary name and rename it when complete; a file
-half-written at copy time is copied half-written.
-
-One bucket for all regions, in europe-west4 (euw1 nodes write across
-regions, a small egress cost). Lifecycle: deleted after 30 days, a safety
-net for results nobody pulled. `/scratch` is on the boot disk (64 GB CPU,
-128 GB GPU, minus the image).
-
-**Multi-node jobs:** every node has its own `/scratch/<jobid>`. The job's
-alphabetically first node copies to `<user>/<jobid>/`, every other node to
-`<user>/<jobid>/_nodes/<hostname>/`. A directory shared by all nodes of a
-job isn't part of this (see the parked `-L sharedfs` idea).
-
-**Root copying from a user's directory:** a user could put a symlink to
-`/etc/slurm/slurm.key` in their scratch and have root upload it into their
-results. The copy (`hpc-scratch-sync`, bmd-ansible
-`hpc_cloud_storage_install`) therefore opens every directory and file
-relative to its parent without following links, skips symlinks and
-anything but regular files, and copies only files owned by the job's user.
-A restore fills a new root-owned directory and hands it to the user only
-when done.
-
-**Defaults for users:** a `cli_filter` (Lua) on the login node sets
-`--chdir=/scratch/%j` and `--output=/scratch/%j/slurm-%j.out` for jobs on
-`gcp*` partitions, unless the user set them. Without it, a cloud job starts
-in the submit directory (usually the on-prem home), which doesn't exist on
-cloud nodes. It runs as the user, so it's a convenience, not a control.
+- **Many small files:** have them in `/mnt/shared` as one archive (ask
+  the admins) and unpack it to `/scratch/$SLURM_JOB_ID`, or read them in
+  parallel (`xargs -P16`). Your own small files are best sent with
+  `#BB_LUA stage_in`: they arrive unpacked on the node's local disk.
 
 ## Follow one job: where to look
 
@@ -504,7 +363,125 @@ doesn't show up as `FAILED`, it stays held (steps 2 and 3).
 | `R`, but `$HPC_INPUTS/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
 | no `/srv/cloud-results/$USER/$id/` | not fetched yet (up to 4 min) or output not under `/scratch/<id>/` | wait; check `-o` and `--chdir` in the script |
 
-### For admins: the same job from the inside
+## For admins: how it works
+
+Everything below is for the people running the cluster: how each path is
+built, where it logs, and why it was built this way. Roles in bmd-ansible:
+`hpc_inputs_stage` (controller, job inputs), `hpc_cloud_storage_install`
+(cloud nodes: data mount, Prolog/Epilog, copy to the results bucket),
+`hpc_results_pull` (login node), `hpc_data_sync` (operator, copies the data
+bucket to other regions).
+
+### Read-only data
+
+```
+on-prem NFS ──(by hand for now)──► main bucket ──► hpc_data_sync ──► bmd-hpc-data-<region> (every other region)
+                                   (europe-west4)                      │  versioned prefix, _READY written last
+                                                   cloud node ◄────────┘  gcsfuse, read-only, mounted by root
+```
+
+The sync (bmd-ansible `hpc_data_sync`, run by hand or from Semaphore after
+publishing) copies the main bucket's newest ready version to each region
+that doesn't have it yet, bucket to bucket, `_READY` last (nodes only mount
+the newest, so older versions aren't copied). Then it deletes old
+versions in every bucket, the main one too: each keeps its newest two
+(nodes that booted before the newest still have the one before mounted).
+To drop files, publish a new version without them.
+
+Each region has its own copy with the same layout inside:
+
+```
+gs://bmd-hpc-data-<region>/v0001/{datasets,db,models}/...
+                           v0001/_READY        ← written last; nodes use the newest ready version
+```
+
+Nodes don't derive the bucket from their region: the blueprint passes it
+as node metadata (`hpc-data-bucket`, from `vars.data_bucket_<region>` via
+`node_metadata_<region>`, per nodeset), and the
+mount reads that. The region in the name is only for people.
+
+At boot the node mounts the newest ready version on `/mnt/shared`,
+read-only for everyone: `gs://<bucket>/v0001/datasets/x` is
+`/mnt/shared/datasets/x`. The paths match the on-prem NFS shares
+(`/mnt/shared/{datasets,db,models}`), but on cloud nodes all of
+`/mnt/shared` is read-only and there is no `/mnt/shared/tmp`: jobs write to
+`/scratch/<jobid>`.
+A new version reaches only nodes that boot after it is published. slurmd
+starts only after the mount: if it fails, the node never registers, the
+controller marks it down after `ResumeTimeout` and the job is requeued;
+`journalctl -u hpc-data-mount` on the node says why.
+
+Bucket settings: regional, Standard, uniform access, public access
+prevention, hierarchical namespace, no versioning, no soft delete (the data
+can be rebuilt from NFS). `hpc-slurm-compute-node` has Storage Object
+Viewer on it, nothing more.
+
+Users only see files; no `gs://` in their tools.
+
+### Job output
+
+```
+ node (root)                                      bucket gs://bmd-hpc-results/<user>/<jobid>/
+ ───────────                                      ──────
+ Prolog: create /scratch/<jobid> (user, 0700),
+         restore from bucket if requeued    ◄──
+ timer, every 2 min                         ──►   copy
+ shutdown hook (preemption, ~25 s)          ──►   last copy
+ Epilog: final copy, delete local           ──►   (on failure: keep local, timer retries)
+
+ login node (root timer, every 2 min) ◄── pull into <dest>/<user>/<jobid>/   (one way, nothing deleted)
+```
+
+The node that runs the job copies it; nothing on-prem copies from nodes.
+The bucket mirrors the job's directory (files deleted locally go from the
+bucket too). **The pull** (bmd-ansible `hpc_results_pull`, on the login node): every
+2 minutes the whole bucket, running and requeued jobs included, is copied
+to a root-only staging folder there, then into each user's folder by an
+rsync running as that user (root never writes into a folder a user
+controls). One way: nothing goes back, nothing is deleted on-prem; the
+bucket's 30-day lifecycle cleans the bucket. Live logs of a running job:
+`srun --jobid <id> --overlap tail -f /scratch/<id>/slurm-<id>.out`.
+
+**Prolog and Epilog** (`prolog-scratch.sh`, `epilog-scratch.sh`, next to
+`slurm.conf` on the controller, pushed to every node by slurmctld) call
+the copy script; on-prem nodes skip them. The Prolog runs at allocation
+(`PrologFlags=Alloc`) and fails on purpose if the bucket can't be reached:
+the node drains and the job is requeued held, instead of starting a
+requeued job without its earlier output (the next copy would delete that
+output from the bucket). The Epilog never fails.
+
+A requeued job keeps its job id, so the Prolog on the new node
+finds its earlier output in the bucket and puts it back: a job that writes
+checkpoints resumes from the last one copied. Users should write a
+checkpoint under a temporary name and rename it when complete; a file
+half-written at copy time is copied half-written.
+
+One bucket for all regions, in europe-west4 (euw1 nodes write across
+regions, a small egress cost). Lifecycle: deleted after 30 days, a safety
+net for results nobody pulled. `/scratch` is on the boot disk (64 GB CPU,
+128 GB GPU, minus the image).
+
+**Multi-node jobs:** every node has its own `/scratch/<jobid>`. The job's
+alphabetically first node copies to `<user>/<jobid>/`, every other node to
+`<user>/<jobid>/_nodes/<hostname>/`. A directory shared by all nodes of a
+job isn't part of this (see the parked `-L sharedfs` idea).
+
+**Root copying from a user's directory:** a user could put a symlink to
+`/etc/slurm/slurm.key` in their scratch and have root upload it into their
+results. The copy (`hpc-scratch-sync`, bmd-ansible
+`hpc_cloud_storage_install`) therefore opens every directory and file
+relative to its parent without following links, skips symlinks and
+anything but regular files, and copies only files owned by the job's user.
+A restore fills a new root-owned directory and hands it to the user only
+when done.
+
+**Defaults for users:** a `cli_filter` (Lua) on the login node sets
+`--chdir=/scratch/%j` and `--output=/scratch/%j/slurm-%j.out` for jobs on
+`gcp*` partitions, unless the user set them. Without it, a cloud job starts
+in the submit directory (usually the on-prem home), which doesn't exist on
+cloud nodes. It runs as the user, so it's a convenience, not a control.
+
+### Following a job from the inside
 
 The commands, by host, with what good looks like. `1234` stands for the
 job ID.
@@ -537,7 +514,7 @@ The Prolog failing drains the node (`sinfo -R` shows the reason); the job
 is requeued and held. After fixing: `scontrol update nodename=<node>
 state=resume`, then `scontrol release <id>`.
 
-**Who cleans what:**
+#### Who cleans what
 
 | What | Cleaned by | When |
 |---|---|---|
@@ -548,7 +525,7 @@ state=resume`, then `scontrol release <id>`.
 | on-prem results (`<dest>/<user>/`) | only the user | never automatically |
 | on-prem input folders (`/mnt/shared/tmp`) | only the user | never; the controller only reads them |
 
-## Who can read what
+### Who can read what
 
 Users never get Google credentials: the metadata server is blocked for
 non-root users by an nftables table of its own (DNS and NTP stay open). Only root on the node copies to and from
@@ -558,7 +535,7 @@ the same as root on any node reading users' files anyway. The same goes for
 the inputs bucket (nodes can read it; the controller's `hpc-inputs-stage`
 token, root only, can write it). Users are kept apart by Unix ownership, the same as on-prem.
 
-## Why not ...
+### Why not ...
 
 - **Slurm burst buffer for outputs (`stage_out`).** Used for inputs only
   (above): its hooks run on the controller before the job starts, which

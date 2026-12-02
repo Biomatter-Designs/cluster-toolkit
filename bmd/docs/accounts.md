@@ -18,9 +18,9 @@ a key except Vault's own; everyone else gets 1-hour tokens from Vault.
 |---|---|---|
 | `bmd-hpc-slurm-config` | the cluster config the nodes read at boot | the deployer |
 | `bmd-hpc-tfstate` | Terraform state (versioned) | the deployer |
-| `bmd-hpc-results` | job output from `/scratch/<jobid>`; the login node pulls it on-prem, the bucket deletes it after 30 days ([storage.md](storage.md)); one for all regions | the cloud nodes |
-| `bmd-hpc-inputs` | job inputs, one archive per input folder version, plus `_jobs/<jobid>.json`; unused archives removed after 7 days by the controller, 60-day lifecycle as a backstop ([storage.md](storage.md)); one for all regions | the controller (`hpc-inputs-stage`) |
-| `bmd-hpc-data-<region>` | read-only data for jobs ([storage.md](storage.md)), one per region; europe-west4 is the main one | main: by hand for now; others: `hpc-data-sync` |
+| `bmd-hpc-results` | job output from `/scratch/<jobid>`; the login node pulls it on-prem, the bucket deletes it after 30 days ([running-jobs.md](running-jobs.md)); one for all regions | the cloud nodes |
+| `bmd-hpc-inputs` | job inputs, one archive per input folder version, plus `_jobs/<jobid>.json`; unused archives removed after 7 days by the controller, 60-day lifecycle as a backstop ([running-jobs.md](running-jobs.md)); one for all regions | the controller (`hpc-inputs-stage`) |
+| `bmd-hpc-data-<region>` | read-only data for jobs ([running-jobs.md](running-jobs.md)), one per region; europe-west4 is the main one | main: by hand for now; others: `hpc-data-sync` |
 
 ## Why it's set up like this
 

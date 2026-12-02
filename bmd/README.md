@@ -15,7 +15,7 @@ after 300 s idle.
 |---|---|
 | `bmd/blueprints/bmd-hpc-hybrid.yaml` | the blueprint: cloud partitions (instance templates) and the files the controller needs |
 | `bmd/docs/` | the pages linked below |
-| `bmd/tools/disk_bench.sh` | fio disk comparison |
+| `bmd/tests/` | test scripts and their results: shared data read speed, boot disks ([tests/README.md](tests/README.md)) |
 | three upstream files, marked `Biomatter:` | small patches to slurm-gcp ([upstream-changes.md](docs/upstream-changes.md)) |
 
 Everything else is upstream, unchanged.
@@ -53,10 +53,10 @@ an untracked deployment file on the operator and runs the deploy from there.
 | [partitions.md](docs/partitions.md) | the cloud partitions, adding or changing one |
 | [how-it-works.md](docs/how-it-works.md) | what runs on its own: nodes starting and stopping, the token |
 | [accounts.md](docs/accounts.md) | GCP service accounts and buckets |
-| [storage.md](docs/storage.md) | data and job output on cloud nodes (pilot in progress) |
+| [running-jobs.md](docs/running-jobs.md) | **running jobs in the cloud** (users): inputs, `/mnt/shared`, results, following a job; how it's built (admins). Pilot in progress |
 | [upgrading.md](docs/upgrading.md) | branches, upstream upgrades |
 | [upstream-changes.md](docs/upstream-changes.md) | our patches to upstream files, and their tests |
-| [disk-benchmark.md](docs/disk-benchmark.md) | PD vs Hyperdisk measurements |
+| [tests/](tests/README.md) | measurements: read speed of `/mnt/shared` vs Filestore, PD vs Hyperdisk |
 
 The on-prem side, and how each step is run: bmd-ansible's
 `roles/hpc_cloud_deploy/README.md` (deploy) and

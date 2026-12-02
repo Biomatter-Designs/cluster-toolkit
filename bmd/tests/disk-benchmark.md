@@ -1,6 +1,6 @@
 # Boot disk speed: PD vs Hyperdisk
 
-Measured 2026-11-25 on 64 GiB boot disks with `bmd/tools/disk_bench.sh`
+Measured 2026-11-25 on 64 GiB boot disks with `bmd/tests/disk_bench.sh`
 (fio). PD is pd-balanced; Hyperdisk is Hyperdisk Balanced at three settings
 (provisioned IOPS / MiB/s).
 

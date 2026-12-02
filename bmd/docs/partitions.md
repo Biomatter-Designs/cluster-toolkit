@@ -59,7 +59,7 @@ prefix is `hpc_cloud_node_prefix` in bmd-ansible
   partitions stay in one zone (`zone` of the region in bmd-ansible's
   `hpc_cloud_regions`).
 - **Each region has its own data bucket**, passed to its nodes as metadata
-  ([storage.md](storage.md)).
+  ([running-jobs.md](running-jobs.md)).
 
 ## Adding or changing a partition
 
@@ -107,7 +107,7 @@ most a 64 GiB disk allows) and 1000 MiB/s (`hyperdisk_iops`,
 `hyperdisk_throughput`); above the baseline of 3000 / 140 it is paid.
 Measured: the disk delivers what is provisioned, and helps parallel I/O
 (many processes, conda installs), not single small reads.
-Details: [disk-benchmark.md](disk-benchmark.md).
+Details: [disk-benchmark.md](../tests/disk-benchmark.md).
 
 ## When a node won't start or disappears
 

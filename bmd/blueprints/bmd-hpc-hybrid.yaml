@@ -63,7 +63,7 @@ vars:
   # Data bucket: read-only data for jobs, bmd-hpc-data-<region>, created
   # outside (bmd-infra-terraform). Passed to the nodes as metadata
   # hpc-data-bucket; the image mounts it on /mnt/shared
-  # (bmd-ansible role hpc_cloud_storage_install). See bmd/docs/storage.md.
+  # (bmd-ansible role hpc_cloud_storage_install). See bmd/docs/running-jobs.md.
   data_bucket_euw4:
   region_euw1:
   zone_euw1:
@@ -71,13 +71,13 @@ vars:
 
   # Results bucket, one for all regions (bmd-hpc-results, created outside).
   # Passed to every node as metadata hpc-results-bucket; the image copies
-  # job scratch (/scratch/<jobid>) there. See bmd/docs/storage.md.
+  # job scratch (/scratch/<jobid>) there. See bmd/docs/running-jobs.md.
   results_bucket:
 
   # Inputs bucket, one for all regions (bmd-hpc-inputs, created outside).
   # Passed to every node as metadata hpc-inputs-bucket; the Prolog unpacks
   # a job's inputs from it into /scratch/<jobid>/_inputs/ (the controller
-  # sends them: burst buffer). See bmd/docs/storage.md.
+  # sends them: burst buffer). See bmd/docs/running-jobs.md.
   inputs_bucket:
 
   # Start of every cloud node name: <node_name_prefix>-<nodeset name>-<n>,
