@@ -21,7 +21,7 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 | What | Path | Direction |
 |---|---|---|
 | **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; published as versions (by hand for now, later from NFS) | on-prem → cloud, by admins |
-| **A job's own inputs** | `#BB_LUA stage_in` in the job script: the controller sends the folder to the inputs bucket while the job is pending, the node unpacks it into `/scratch/<jobid>/_inputs/` (below). By hand: `sbcast` | on-prem → cloud, per job, by the user |
+| **A job's own inputs** | `#BB_LUA stage_in` in the job script: the controller sends the folder to the inputs bucket while the job is pending, the node unpacks it into `/scratch/<jobid>/_inputs/` (below) | on-prem → cloud, per job, by the user |
 | **Outputs** | `/scratch/<jobid>/` → results bucket (every 2 min, at the end, at preemption) → login node pulls into `<dest>/<user>/<jobid>/` (test: `/srv/cloud-results`; later `/mnt/shared/tmp/cloud-results`) | cloud → on-prem, automatic |
 
 ## For users
@@ -53,8 +53,8 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   those to `/scratch/$SLURM_JOB_ID` first ("Read speed" below).
 - **Inputs:** `#BB_LUA stage_in` lines (below) put them in
   `$HPC_INPUTS/<name>/` (`/scratch/<jobid>/_inputs/`), which is never
-  copied back. Inputs sent with `sbcast` into `/scratch/<jobid>/` do make
-  the round trip back like output; delete big ones in the job when done.
+  copied back. Anything else you put into `/scratch/<jobid>/` makes the
+  round trip back like output; delete big copies in the job when done.
 - **Checkpoints:** write to a temporary name and rename when complete; a
   file half-written at copy time is copied half-written. After a requeue
   the job finds its last copied files in `/scratch/$SLURM_JOB_ID` again.
@@ -120,32 +120,6 @@ my-tool "$HPC_INPUTS/projectA/input.pdb" --params "$HPC_INPUTS/p2/run.yaml"
 Admin side: bmd-ansible `roles/hpc_inputs_stage` (controller) and
 `hpc-scratch-sync start` (node, `roles/hpc_cloud_storage_install`).
 
-## Job inputs by hand: sbcast
-
-`sbcast` sends a file from where the job's shell runs to every node of the
-job, through Slurm (login node → slurmd on the node, over the VPN), written
-as the user. Nothing to set up.
-
-```
-salloc -p gcp-euw4-8c32rspot -N1 -t 2:00:00          # shell stays on the login node
-sbcast -f /mnt/shared/tmp/me/input.tar "/scratch/$SLURM_JOB_ID/input.tar"
-srun tar -C "/scratch/$SLURM_JOB_ID" -xf "/scratch/$SLURM_JOB_ID/input.tar"
-srun --chdir="/scratch/$SLURM_JOB_ID" ./my-simulation
-```
-
-- **Interactive:** from the `salloc` shell (it runs on the login node, so
-  it sees on-prem files).
-- **Batch:** a batch script runs on the cloud node and can't see on-prem
-  files, so `sbcast` is run from the login node against the running job:
-  `sbcast --jobid <id> file /scratch/<id>/file`; the script waits until its
-  input is there (e.g. a marker file sent last).
-- **One file per call:** tar folders first. Several calls in parallel
-  (`&`, then `wait`) use the uplink better than one. `-C lz4` compresses.
-- **No resume, no cache:** a broken transfer starts again, and every job
-  sends its inputs again. Speed is the office uplink's.
-- For big inputs reused by many jobs, the data bucket (`/mnt/shared`) is
-  the better place.
-
 ## Read-only data
 
 ```
@@ -194,27 +168,49 @@ Users only see files; no `gs://` in their tools.
 
 ### Read speed
 
-Measured 2026-12-02 on `gcp-euw4-8c32rspot` (n2-standard-8), random test
-data, every node reading the same files. Every read gcsfuse can't answer
-from its metadata cache is a request to GCS, about 40-50 ms each: fine for
-big sequential reads, slow for small or random ones. Each node gets its own
-bandwidth from GCS, so more nodes don't slow each other down.
+Measured 2026-12-02, the same test on both: the data bucket over gcsfuse
+on `gcp-euw4-8c32rspot` (n2-standard-8), and for comparison a Filestore
+share (Regional tier, europe-west4, 120 MiB/s read and 12,000 read IOPS
+provisioned) over NFS 4.1 on n2 nodes of another cluster in the same VPC.
+Random test data; on 10 nodes every node reads the same files at the same
+time. Per node: slowest-fastest node.
 
-| Read | 1 node | 10 nodes, each | 10 nodes, total |
-|---|---|---|---|
-| one big file, 1 reader | 226 MB/s | 192-260 MB/s | 1,900 MB/s |
-| one file, 128 KiB blocks (`cp`, `cat`) | 223 MB/s | 215-264 MB/s | 2,100 MB/s |
-| 8 files, 8 readers | 1,460 MB/s | 1,000-1,580 MB/s | 10,000 MB/s |
-| small files (100 KiB), 1 reader | 26 files/s | 39 files/s | 390 files/s |
-| small files, 16 readers | 415 files/s | 614-628 files/s | 6,100 files/s |
-| random 4 KiB reads, 1 thread | 20/s (49 ms each) | 20-22/s | 200/s |
-| `ls -lR` (stat each file) | 2,400 files/s | 2,300-2,600 files/s | |
+| Read | Bucket, 1 node | Filestore, 1 node | Bucket, 10 nodes: total (per node) | Filestore, 10 nodes: total (per node) | Better |
+|---|---|---|---|---|---|
+| one big file, 1 reader, 16 MiB blocks | 226 MB/s | 189 MB/s | **1,918 MB/s** (192-260) | 455 MB/s (46-47) | bucket, 4× at 10 nodes |
+| one file, 128 KiB blocks (`cp`, `cat`) | **223 MB/s** | 75 MB/s | **2,147 MB/s** (215-264) | 453 MB/s (45-48) | bucket, 3-5× |
+| 8 files, 8 readers per node | **1,458 MB/s** | 517 MB/s | **10,077 MB/s** (1,009-1,583) | 403 MB/s (40-50) | bucket, 3× / 25× |
+| small files (100 KiB), 1 reader per node | 26 files/s | **152 files/s** | 386 files/s (39) | **1,188 files/s** (119) | Filestore, 3-6× |
+| small files, 16 readers per node | 415 files/s | **1,733 files/s** | **6,137 files/s** (614-628) | 3,031 files/s (303-305) | Filestore on 1 node, bucket on 10 |
+| random 4 KiB reads, 1 thread per node | 20/s (49 ms each) | **414/s (2.4 ms)** | 203/s (20-22) | **3,716/s** (374-472) | Filestore, 18-20× |
+| `ls -lR` (stat each file) | **2,395 files/s** | 728 files/s | (2,256-2,628) | (722-5,391) | bucket, 3× |
 
-For comparison, a Filestore share (Regional, 120 MiB/s read provisioned)
-in the same tests: one node about 190 MB/s, but 10 nodes together about
-450 MB/s, 46 MB/s each; small files 152/s and random reads 2.4 ms on one
-node. Filestore is faster for small and random reads, the bucket for
-everything else, and only the bucket keeps its speed as nodes are added.
+What the numbers show:
+
+- **The bucket scales, Filestore doesn't.** Each node gets its own
+  bandwidth from GCS: 10 nodes read 10× as much as one, and each node as
+  fast as alone. Filestore's throughput is one fixed amount shared by all
+  clients: 10 nodes got about 450 MB/s together, 46 MB/s each, and more
+  nodes would get less each. Its provisioned 120 MiB/s (126 MB/s) is the
+  sustained figure; everything above it came from Filestore's own cache
+  (the same files had been read shortly before).
+- **Filestore is better for small and random reads.** Every read gcsfuse
+  can't answer from its metadata cache is a request to GCS, about 40-50 ms
+  each; over NFS it's 2-7 ms. Parallel readers hide most of it for small
+  files (16 readers: 15× faster on the bucket), not for random reads in one
+  file.
+- **The bucket's metadata is fast** (`ls`, `stat`): a published version
+  never changes, so nodes cache it for good.
+- On that NFS mount, programs reading in 128 KiB blocks got 40% of what
+  16 MiB blocks got: the kernel's default NFS read-ahead (128 KiB) is too
+  small. gcsfuse reads ahead on its own and doesn't care.
+- **Cost:** the bucket costs its storage, and reads inside the region are
+  free. Filestore costs its provisioned capacity, used or not, and more
+  speed means a bigger instance. It's one region only; the bucket is
+  copied per region already (`hpc_data_sync`).
+
+Chosen: the bucket. Its weak spot, small and random reads, has a cheap way
+around (below); Filestore's, the fixed total speed, doesn't.
 
 What follows for jobs:
 

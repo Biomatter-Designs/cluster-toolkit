@@ -96,22 +96,17 @@
         </mxCell>
 
         <!-- Edges: inputs -->
-        <mxCell id="e_sbcast" value="① sbcast (inputs by hand)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d6b656;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="user" target="scratch">
-          <mxGeometry relative="1" as="geometry">
-            <Array as="points"><mxPoint x="640" y="165" /><mxPoint x="640" y="260" /></Array>
-          </mxGeometry>
-        </mxCell>
         <mxCell id="e_inputs_user" value="reads" style="endArrow=classic;html=1;rounded=1;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="inputs" target="user">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
 
         <!-- Edges: reference data -->
-        <mxCell id="e_publish" value="② publish" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="admin" target="data_euw4">
+        <mxCell id="e_publish" value="① publish" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="admin" target="data_euw4">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="590" y="665" /><mxPoint x="590" y="70" /><mxPoint x="1335" y="70" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_datasync" value="③ hpc_data_sync: newest ready version, _READY last" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="data_euw1">
+        <mxCell id="e_datasync" value="② hpc_data_sync: newest ready version, _READY last" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="data_euw1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e_operator_sync" value="runs (token hpc-data-sync)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeColor=#6c8ebf;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="operator" target="data_euw1">
@@ -119,7 +114,7 @@
             <Array as="points"><mxPoint x="1160" y="540" /><mxPoint x="1160" y="268" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_mount" value="④ gcsfuse --only-dir vNNNN" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="mnt">
+        <mxCell id="e_mount" value="③ gcsfuse --only-dir vNNNN" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="mnt">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="1025" y="150" /></Array>
           </mxGeometry>
@@ -129,7 +124,7 @@
         <mxCell id="e_scratch_sync" value="changed files" style="endArrow=classic;html=1;rounded=1;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="scratch" target="sync">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e_sync_results" value="⑤ copy (2 min, shutdown)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="sync" target="results">
+        <mxCell id="e_sync_results" value="④ copy (2 min, shutdown)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="sync" target="results">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="1160" y="372" /><mxPoint x="1160" y="400" /></Array>
           </mxGeometry>
@@ -144,7 +139,7 @@
             <Array as="points"><mxPoint x="1335" y="345" /><mxPoint x="1150" y="345" /><mxPoint x="1150" y="157" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_pull" value="⑥ every 2 min (token hpc-results-pull)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="results" target="pull">
+        <mxCell id="e_pull" value="⑤ every 2 min (token hpc-results-pull)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#9673a6;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="results" target="pull">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="1335" y="590" /><mxPoint x="620" y="590" /><mxPoint x="620" y="110" /><mxPoint x="425" y="110" /></Array>
           </mxGeometry>
@@ -152,7 +147,7 @@
         <mxCell id="e_pull_staging" value="gcloud storage rsync (root)" style="endArrow=classic;html=1;rounded=1;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="pull" target="staging">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e_staging_results" value="⑦ rsync written as the user" style="endArrow=classic;html=1;rounded=1;strokeWidth=2;strokeColor=#d6b656;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="staging" target="results_onprem">
+        <mxCell id="e_staging_results" value="⑥ rsync written as the user" style="endArrow=classic;html=1;rounded=1;strokeWidth=2;strokeColor=#d6b656;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="staging" target="results_onprem">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
 
@@ -176,12 +171,12 @@
         <mxCell id="e_stage_read" value="read as the user (tar)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="inputs" target="ctrl">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e_stage_up" value="⑧ #BB_LUA stage_in, job pending: one archive per version, 400/800 Mbit/s (token hpc-inputs-stage)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctrl" target="inputs_bucket">
+        <mxCell id="e_stage_up" value="⑦ #BB_LUA stage_in, job pending: one archive per version, 400/800 Mbit/s (token hpc-inputs-stage)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctrl" target="inputs_bucket">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="660" y="580" /><mxPoint x="660" y="594" /><mxPoint x="1335" y="594" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_inputs_node" value="⑨ Prolog unpacks (node account, read)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="inputs_bucket" target="prolog">
+        <mxCell id="e_inputs_node" value="⑧ Prolog unpacks (node account, read)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#d79b00;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="inputs_bucket" target="prolog">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="1160" y="537" /><mxPoint x="1160" y="157" /></Array>
           </mxGeometry>
