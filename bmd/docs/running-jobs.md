@@ -100,21 +100,24 @@ my-tool "$HPC_INPUTS/projectA/input.pdb" --params "$HPC_INPUTS/p2/run.yaml"
   may see the old files for up to a minute (NFS caching) and send the old
   version without complaint.
 - **Limits, on purpose:**
-  - **100 GB per folder** before compression. Cloud nodes have little
-    disk, and moving large data sets to the cloud is not supported. Large
+  - **50 GB per folder** before compression. Cloud nodes have little
+    disk (64 GB on CPU nodes, 128 GB on GPU nodes, shared with the
+    system and your job), and moving large data sets to the cloud is not
+    supported. Large
     reference data belongs in the data bucket (`/mnt/shared`, ask the
     admins).
   - Only folders under **`/mnt/shared/tmp`**; links are followed, but must
     stay inside it. At most **10** lines per job.
-  - One upload at a time for the whole cluster, capped at 400 Mbit/s
-    Mon–Fri 08–18 and 800 Mbit/s otherwise. An upload has about an hour:
-    roughly 165 GB compressed in office hours, 330 GB at night. Text
-    (PDB, CSV) shrinks 3–5×; already compressed data (`.gz`, images,
-    model weights) doesn't.
+  - **Speed:** one upload runs at about 22 MiB/s (~80 GB an hour), day
+    or night. What's sent is compressed: text (PDB, CSV) shrinks 2–5×,
+    already compressed data (`.gz`, images, model weights) doesn't. So
+    10 GB of text takes about 3 minutes, 10 GB that doesn't compress about
+    8, 50 GB about 40. Up to 4 uploads (from different folders or users)
+    run at once; a fifth waits for one to finish.
   - Jobs only on on-prem partitions send nothing; the lines are ignored.
 - **Errors:** a bad line rejects the job at `sbatch` with the reason. A
   failed send holds the job with the reason in `squeue` / `scontrol show
-  job` (e.g. `projectA: ... is 140G, limit 100G`); fix it, `scancel`,
+  job` (e.g. `projectA: ... is 70.0G, limit 50.0G`); fix it, `scancel`,
   submit again. If the node can't unpack the inputs, the job is requeued
   and held, and the node is drained for the admins to look at.
 - **Who sees what:** your folder is read only by your own processes;
@@ -183,7 +186,7 @@ cloud partitions:
 
 | `ST` | Means | Typical time |
 |---|---|---|
-| `PD` (pending) | waiting: for its inputs to be sent, or for a free node | inputs: seconds if unchanged since the last job, else size ÷ about 50 MB/s in office hours |
+| `PD` (pending) | waiting: for its inputs to be sent, or for a free node | inputs: seconds if unchanged since the last job, else the compressed size ÷ about 22 MiB/s (~80 GB an hour) |
 | `CF` (configuring) | a cloud VM is being started for the job | 1-3 minutes |
 | `R` (running) | your script runs on the cloud node | your job |
 | `CG` (completing) | the job ended; the last copy of `/scratch` is being made | seconds |
@@ -251,8 +254,8 @@ Good, while the folder is being sent:
 What happens: the controller lists your folder (as you, with your
 rights), and if this exact version is already in the inputs bucket, it's
 done in seconds. Otherwise it packs and compresses the folder and uploads
-it as one archive. Only one upload runs at a time for the whole cluster,
-so a big upload from someone else makes you wait too.
+it as one archive, at about 22 MiB/s. Up to 4 uploads run at once for the
+whole cluster; if 4 others are uploading, yours waits for a free slot.
 
 `BurstBufferState` then moves on by itself: `staged-in` (inputs are in the
 cloud) → `pre-run` (a node is being started) → `running` → `post-run` →
@@ -260,7 +263,7 @@ cloud) → `pre-run` (a node is being started) → `running` → `post-run` →
 Slurm's bookkeeping.
 
 If it goes wrong, the job stays `PENDING` but is **held**, and `Reason`
-carries our message, e.g. `.../bbdemo is 140.0G, limit 100.0G` or
+carries our message, e.g. `.../bbdemo is 70.0G, limit 50.0G` or
 `Permission denied`. A held job never starts by itself. Fix the cause,
 then `scancel $id` and submit again. Common reasons are in the table under
 "When something goes wrong" below.
@@ -354,7 +357,7 @@ doesn't show up as `FAILED`, it stays held (steps 2 and 3).
 |---|---|---|
 | `sbatch` fails, message has `stage_in:` | a `#BB_LUA` line is wrong | fix the line as the message says, submit again |
 | `PD`, held, reason mentions `not inside`, `leads to`, `contains a link to` | the folder, or a link in it, points outside `/mnt/shared/tmp` | copy the files in, instead of linking them |
-| `PD`, held, reason `... limit 100.0G` | folder too big | send less; big shared data goes into the data bucket (`/mnt/shared`, ask the admins) |
+| `PD`, held, reason `... limit 50.0G` | folder too big | send less; big shared data goes into the data bucket (`/mnt/shared`, ask the admins) |
 | `PD`, held, reason `Permission denied` | you can't read something in your own folder | `chmod`/`chown` it, `scancel`, submit again |
 | `PD`, held, reason `inputs changed while being sent` | files changed during the upload | wait for whatever writes them, `scancel`, submit again |
 | `PD`, held, other reason (`Vault`, `token`, `403`) | a problem on the admin side | send the admins the job ID |
