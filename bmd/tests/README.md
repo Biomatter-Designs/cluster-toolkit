@@ -6,6 +6,7 @@ here is installed or run automatically; each is run by hand when needed.
 | File | What |
 |---|---|
 | [read-speed.md](read-speed.md) | shared data read speed: data bucket (gcsfuse) vs Filestore, 1 and 10 nodes (2026-12-02) |
+| [inputs-speed.md](inputs-speed.md) | job inputs (`#BB_LUA stage_in`): upload speed and why, 4 uploads at once, unpack time on the node, node disk (2026-12-02) |
 | `make-perfdata.sh` | makes the ~23 GiB of random test data for the read tests, in a bucket prefix or a folder |
 | `perftest.sh` | read test on one node: metadata, random 4K, big files, parallel readers, small files |
 | `perftest-n.sh` | the same on N nodes at once, with total and per-node numbers |
