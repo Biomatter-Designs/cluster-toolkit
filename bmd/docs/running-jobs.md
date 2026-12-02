@@ -57,8 +57,7 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   from it; indexes, databases and many small files don't: copy or unpack
   those to `/scratch/$SLURM_JOB_ID` first ("Reading shared data" below).
 - **Inputs:** `#BB_LUA stage_in` lines (below) put them in
-  `$HPC_INPUTS/<name>/` (`/scratch/<jobid>/_inputs/`), which is never
-  copied back. Anything else you put into `/scratch/<jobid>/` makes the
+  `/scratch/$SLURM_JOB_ID/_inputs/<name>/`, which is never copied back. Anything else you put into `/scratch/<jobid>/` makes the
   round trip back like output; delete big copies in the job when done.
 - **Checkpoints:** write to a temporary name and rename when complete; a
   file half-written at copy time is copied half-written. After a requeue
@@ -75,18 +74,23 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 ## Job inputs: `#BB_LUA stage_in`
 
 One line per input folder in the job script; Slurm sends them before the
-job starts, and the job finds them in `$HPC_INPUTS`:
+job starts, and the job finds them in `/scratch/$SLURM_JOB_ID/_inputs/`:
 
 ```
 #!/bin/bash -l
 #SBATCH -p gcp-euw4-8c32rspot
 #SBATCH --chdir=/scratch
 #SBATCH -o /scratch/%j/slurm-%j.out
-#BB_LUA stage_in /mnt/shared/tmp/me/projectA            # → $HPC_INPUTS/projectA/
-#BB_LUA stage_in /mnt/shared/tmp/me/params  p2          # second word: the name in $HPC_INPUTS
+#BB_LUA stage_in /mnt/shared/tmp/me/projectA            # → _inputs/projectA/
+#BB_LUA stage_in /mnt/shared/tmp/me/params  p2          # second word: its name there → _inputs/p2/
 cd "/scratch/$SLURM_JOB_ID"
-my-tool "$HPC_INPUTS/projectA/input.pdb" --params "$HPC_INPUTS/p2/run.yaml"
+my-tool _inputs/projectA/input.pdb --params _inputs/p2/run.yaml
 ```
+
+The same path works in job arrays: every task has its own
+`$SLURM_JOB_ID` and gets its own copy of the inputs. (There is no
+variable like `$HPC_INPUTS` for it: Slurm would set one only for the job
+you submitted, not for array tasks.)
 
 - **What happens:** while the job is pending (reason `BurstBufferStageIn`),
   the controller packs each folder as you (`tar`, with your rights),
@@ -208,7 +212,7 @@ cat > bbdemo.sh <<EOF
 #SBATCH -o /scratch/%j/out.txt
 #BB_LUA stage_in /mnt/shared/tmp/$USER/bbdemo
 cd "/scratch/\$SLURM_JOB_ID"
-cat "\$HPC_INPUTS/bbdemo/hello.txt"
+cat "_inputs/bbdemo/hello.txt"
 echo "hello back from \$(hostname)" > result.txt
 sleep 300
 EOF
@@ -282,8 +286,8 @@ is up, before your script runs, the node prepares the job's folder:
 - creates `/scratch/<id>/` (yours only, mode 0700);
 - if the job ran before and was requeued, puts back what it had written;
 - downloads your input archive and unpacks it, as you, into
-  `/scratch/<id>/_inputs/bbdemo/`. `$HPC_INPUTS` in your job points to
-  `/scratch/<id>/_inputs`.
+  `/scratch/<id>/_inputs/bbdemo/`. Your script, started in
+  `/scratch/<id>` (the `cd` above), reads it as `_inputs/bbdemo/...`.
 
 If this fails, the job goes back to `PD`, held, with reason
 `launch failed requeued held`, and the node is taken out of use for the
@@ -364,7 +368,7 @@ doesn't show up as `FAILED`, it stays held (steps 2 and 3).
 | `PD`, held, other reason (`Vault`, `token`, `403`) | a problem on the admin side | send the admins the job ID |
 | `PD` with `BurstBufferStageIn` for a long time | a big folder is uploading, or others' uploads are queued first | wait; `scontrol show job $id` shows if it's still `staging-in` |
 | `PD`, held, `launch failed requeued held` | the node couldn't prepare the job (step 3) | send the admins the job ID |
-| `R`, but `$HPC_INPUTS/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
+| `R`, but `_inputs/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
 | no `/srv/cloud-results/$USER/$id/` | not fetched yet (up to 4 min) or output not under `/scratch/<id>/` | wait; check `-o` and `--chdir` in the script |
 
 ## For admins: how it works
