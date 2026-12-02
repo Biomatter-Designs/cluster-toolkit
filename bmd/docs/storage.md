@@ -48,7 +48,9 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   output file, and Slurm empties it unless `--open-mode=append` is set (the
   first run's lines, restored from the bucket, would be overwritten).
 - **`/mnt/shared` is read-only** on cloud nodes and has no `tmp`: it is
-  the current data version, not the on-prem share.
+  the current data version, not the on-prem share. Big files read fast
+  from it; indexes, databases and many small files don't: copy or unpack
+  those to `/scratch/$SLURM_JOB_ID` first ("Read speed" below).
 - **Inputs:** `#BB_LUA stage_in` lines (below) put them in
   `$HPC_INPUTS/<name>/` (`/scratch/<jobid>/_inputs/`), which is never
   copied back. Inputs sent with `sbcast` into `/scratch/<jobid>/` do make
@@ -189,6 +191,46 @@ can be rebuilt from NFS). `hpc-slurm-compute-node` has Storage Object
 Viewer on it, nothing more.
 
 Users only see files; no `gs://` in their tools.
+
+### Read speed
+
+Measured 2026-12-02 on `gcp-euw4-8c32rspot` (n2-standard-8), random test
+data, every node reading the same files. Every read gcsfuse can't answer
+from its metadata cache is a request to GCS, about 40-50 ms each: fine for
+big sequential reads, slow for small or random ones. Each node gets its own
+bandwidth from GCS, so more nodes don't slow each other down.
+
+| Read | 1 node | 10 nodes, each | 10 nodes, total |
+|---|---|---|---|
+| one big file, 1 reader | 226 MB/s | 192-260 MB/s | 1,900 MB/s |
+| one file, 128 KiB blocks (`cp`, `cat`) | 223 MB/s | 215-264 MB/s | 2,100 MB/s |
+| 8 files, 8 readers | 1,460 MB/s | 1,000-1,580 MB/s | 10,000 MB/s |
+| small files (100 KiB), 1 reader | 26 files/s | 39 files/s | 390 files/s |
+| small files, 16 readers | 415 files/s | 614-628 files/s | 6,100 files/s |
+| random 4 KiB reads, 1 thread | 20/s (49 ms each) | 20-22/s | 200/s |
+| `ls -lR` (stat each file) | 2,400 files/s | 2,300-2,600 files/s | |
+
+For comparison, a Filestore share (Regional, 120 MiB/s read provisioned)
+in the same tests: one node about 190 MB/s, but 10 nodes together about
+450 MB/s, 46 MB/s each; small files 152/s and random reads 2.4 ms on one
+node. Filestore is faster for small and random reads, the bucket for
+everything else, and only the bucket keeps its speed as nodes are added.
+
+What follows for jobs:
+
+- **Big files** (FASTA, models, archives): read them directly from
+  `/mnt/shared`, from as many nodes as needed.
+- **Random-access data** (indexes, databases): copy to
+  `/scratch/$SLURM_JOB_ID` first, then use it there. The copy is
+  sequential and fast (200+ MB/s, about 1 GB/s with several copies at
+  once); after that, reads are local disk speed. The node's disk limits the
+  size.
+- **Many small files:** keep them as one archive in the bucket and unpack
+  to `/scratch`, or read them in parallel (`xargs -P16`).
+
+Not used, kept as an option: gcsfuse's file cache on the local disk
+(downloads a file whole on first read, so later random reads are local),
+at the cost of scratch space.
 
 ## Job output
 
