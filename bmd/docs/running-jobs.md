@@ -14,8 +14,9 @@ describes how it is built.
 > tested: the pull to on-prem (bmd-ansible `hpc_results_pull`, into
 > `/srv/cloud-results` on the login node for now). Not yet: publishing
 > from on-prem NFS into the main bucket, the `cli_filter`. Job inputs
-> (`#BB_LUA stage_in`): working end to end (jobs 368, 369); requeue, many
-> jobs, arrays and large inputs not tested yet. Paths marked *TBD* are
+> (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
+> tasks), 4 uploads at once, 5 GB inputs; one shared read-only copy per
+> node not tested on a node yet; requeue not tested yet. Paths marked *TBD* are
 > still open.
 
 Diagram: [running-jobs.drawio](running-jobs.drawio) (open in draw.io).
@@ -57,7 +58,8 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   from it; indexes, databases and many small files don't: copy or unpack
   those to `/scratch/$SLURM_JOB_ID` first ("Reading shared data" below).
 - **Inputs:** `#BB_LUA stage_in` lines (below) put them in
-  `/scratch/$SLURM_JOB_ID/_inputs/<name>/`, which is never copied back. Anything else you put into `/scratch/<jobid>/` makes the
+  `/scratch/$SLURM_JOB_ID/_inputs/<name>/`, **read-only**, never copied
+  back. Anything else you put into `/scratch/<jobid>/` makes the
   round trip back like output; delete big copies in the job when done.
 - **Checkpoints:** write to a temporary name and rename when complete; a
   file half-written at copy time is copied half-written. After a requeue
@@ -87,16 +89,39 @@ cd "/scratch/$SLURM_JOB_ID"
 my-tool _inputs/projectA/input.pdb --params _inputs/p2/run.yaml
 ```
 
-The same path works in job arrays: every task has its own
-`$SLURM_JOB_ID` and gets its own copy of the inputs. (There is no
-variable like `$HPC_INPUTS` for it: Slurm would set one only for the job
-you submitted, not for array tasks.)
+**Inputs are read-only.** All your jobs on a node that use the same
+version of a folder share one copy of it, so no job may change it. If your
+tool writes next to its input, copy that file into the job's folder first:
+
+```
+cp _inputs/projectA/input.pdb .        # now ./input.pdb is yours to change
+my-tool input.pdb
+```
+
+Write your results anywhere else in `/scratch/$SLURM_JOB_ID/`, as before.
+
+### Job arrays
+
+The same lines and the same path work in job arrays: every task has its
+own `$SLURM_JOB_ID` and finds the inputs in
+`/scratch/$SLURM_JOB_ID/_inputs/<name>/`. (There is no variable like
+`$HPC_INPUTS` for it: Slurm would set one only for the job you submitted,
+not for array tasks.)
+
+| | What happens |
+|---|---|
+| Sending | Slurm sends inputs for up to about 10 tasks at a time, in the background. The folder is uploaded once; every other task finds it already there (seconds) |
+| **When the folder is read** | when **each task** is sent, not at `sbatch`. A 1000-task array is sent over a long time: **don't change the input folder until every task has started** (`squeue -r -u $USER -t PD` shows none left with `BurstBufferStageIn`), or later tasks get the new version |
+| On the node | the first task on a node downloads and unpacks the inputs; the others on that node (4 one-CPU tasks on an 8-vCPU node) use the same copy, with no download and no extra disk |
+| Disk | one copy per input version per node, not per task. 4 tasks with 10 GB of inputs need 10 GB, not 40 |
 
 - **What happens:** while the job is pending (reason `BurstBufferStageIn`),
   the controller packs each folder as you (`tar`, with your rights),
   compresses it (`zstd`) and uploads it to `gs://bmd-hpc-inputs` as one
-  archive. When the node starts, the Prolog unpacks it, again as you, into
-  `/scratch/<jobid>/_inputs/<name>/`. A requeued job gets them again.
+  archive. When the node starts, the Prolog unpacks it, again as you, once
+  per node: every job on that node using the same version gets it as
+  `/scratch/<jobid>/_inputs/<name>/` (a link to the node's one read-only
+  copy). A requeued job gets them again.
 - **Sent once per version:** an unchanged folder is found in the bucket and
   not sent again, also by 1000 jobs at once. Any change to the folder
   means the whole folder is sent again (one archive, no partial updates).
@@ -105,7 +130,8 @@ you submitted, not for array tasks.)
   version without complaint.
 - **Limits, on purpose:**
   - **30 GB per folder** before compression. A CPU node has about 46 GB of
-    free disk for your inputs and your output together, and moving large
+    free disk for inputs and output together (inputs counted once per node,
+    however many jobs use them), and moving large
     data sets to the cloud is not supported. Large
     reference data belongs in the data bucket (`/mnt/shared`, ask the
     admins).
@@ -123,8 +149,9 @@ you submitted, not for array tasks.)
 - **Errors:** a bad line rejects the job at `sbatch` with the reason. A
   failed send holds the job with the reason in `squeue` / `scontrol show
   job` (e.g. `projectA: ... is 40.0G, limit 30.0G`); fix it, `scancel`,
-  submit again. If the node can't unpack the inputs, the job is requeued
-  and held, and the node is drained for the admins to look at.
+  submit again. If the node can't unpack the inputs (or has no room for
+  them next to the jobs already running there), the job is requeued and
+  held, and the node is drained for the admins to look at.
 - **Who sees what:** your folder is read only by your own processes;
   archives are under your name in the bucket, and only your job's node
   unpacks them, as you. Root on the controller and on cloud nodes could
@@ -285,7 +312,9 @@ is up, before your script runs, the node prepares the job's folder:
 
 - creates `/scratch/<id>/` (yours only, mode 0700);
 - if the job ran before and was requeued, puts back what it had written;
-- downloads your input archive and unpacks it, as you, into
+- downloads your input archive and unpacks it, as you, read-only, into
+  the node's input area (`/scratch/.inputs/`), unless an earlier job of
+  yours on this node already did; then links it as
   `/scratch/<id>/_inputs/bbdemo/`. Your script, started in
   `/scratch/<id>` (the `cd` above), reads it as `_inputs/bbdemo/...`.
 
@@ -298,7 +327,7 @@ job ID.
 
 ```
 squeue -j $id                      # ST is R, NODELIST shows the node, e.g. gcp-8c32rspoteuw4-0
-srun --jobid $id --overlap --chdir=/scratch ls -la /scratch/$id /scratch/$id/_inputs/bbdemo
+srun --jobid $id --overlap --chdir=/scratch ls -la /scratch/$id /scratch/$id/_inputs/bbdemo/
 srun --jobid $id --overlap --chdir=/scratch cat /scratch/$id/out.txt
 ```
 
@@ -309,12 +338,15 @@ into `/scratch` on a cloud node: you can't `ssh` there. Good:
 ```
 /scratch/1234:
 drwx------ ... you  ... .
-drwxr-xr-x ... root ... _inputs
+drwxr-xr-x ... you  ... _inputs
 -rw-r--r-- ... you  ... out.txt
 -rw-r--r-- ... you  ... result.txt
-/scratch/1234/_inputs/bbdemo:
--rw-r--r-- ... you  ... hello.txt
+/scratch/1234/_inputs/bbdemo/:
+dr-x------ ... you  ... .
+-r--r--r-- ... you  ... hello.txt
 ```
+
+(`r-x`, `r--`: no `w`, the inputs are read-only.)
 
 and `out.txt` contains `hello from on-prem`. To follow the output live:
 `srun --jobid $id --overlap --chdir=/scratch tail -f /scratch/$id/out.txt`
@@ -368,6 +400,7 @@ doesn't show up as `FAILED`, it stays held (steps 2 and 3).
 | `PD`, held, other reason (`Vault`, `token`, `403`) | a problem on the admin side | send the admins the job ID |
 | `PD` with `BurstBufferStageIn` for a long time | a big folder is uploading, or others' uploads are queued first | wait; `scontrol show job $id` shows if it's still `staging-in` |
 | `PD`, held, `launch failed requeued held` | the node couldn't prepare the job (step 3) | send the admins the job ID |
+| job fails with `Permission denied` or `Read-only file system` on a file in `_inputs/` | inputs are read-only | copy that file into the job's folder first (`cp _inputs/x/file .`) and use the copy |
 | `R`, but `_inputs/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
 | no `/srv/cloud-results/$USER/$id/` | not fetched yet (up to 4 min) or output not under `/scratch/<id>/` | wait; check `-o` and `--chdir` in the script |
 
@@ -502,7 +535,8 @@ job ID.
 | 2 | controller, root | `/run/hpc-bb-stage/` (token, locks), `/var/lib/hpc-bb-stage/seen/` (last use per archive) | |
 | 2 | controller, root | `sudo hpc-bb-stage check` | `check OK: wrote, read and deleted ...` (also refreshes the token) |
 | 2 | controller, root | `sudo bash -c 'RCLONE_CONFIG=/dev/null RCLONE_GCS_BUCKET_POLICY_ONLY=true RCLONE_GCS_ACCESS_TOKEN=$(jq -r .token /run/hpc-bb-stage/token.json) rclone lsl :gcs:bmd-hpc-inputs'` | `<user>/<fingerprint>.tar.zst` and `_jobs/1234.json` |
-| 3 | node, root | `journalctl -t hpc-prolog \| tail` | `1234: input bbdemo unpacked from gs://bmd-hpc-inputs/<user>/<fingerprint>.tar.zst` |
+| 3 | node, root | `journalctl -t hpc-prolog \| tail` | `1234: input bbdemo unpacked from gs://bmd-hpc-inputs/<user>/<fingerprint>.tar.zst`, or `... already on this node (<user>-<fingerprint>)` |
+| 3 | node, root | `ls -la /scratch/.inputs/`, `cat /var/lib/hpc-scratch-sync/*.inputs` | one copy per input version; which copies the running jobs use |
 | 3 | node, root | `cat /var/lib/hpc-scratch-sync/1234.json` | the job is registered for the copy |
 | 4 | node, root | `systemctl list-timers hpc-scratch-sync.timer`, `journalctl -u hpc-scratch-sync \| tail` | runs every 2 min, no errors |
 | 4 | node, root | `gcloud storage ls -l gs://bmd-hpc-results/<user>/1234/` | the job's files, no `_inputs/` |
@@ -518,8 +552,9 @@ gs://bmd-hpc-inputs/
 └── _jobs/<id>.json                 per job: user, uid, name → archive
 ```
 
-The Prolog failing drains the node (`sinfo -R` shows the reason); the job
-is requeued and held. After fixing: `scontrol update nodename=<node>
+The Prolog failing drains the node (`sinfo -R` shows the reason;
+`journalctl -t hpc-prolog` on the node the details, e.g. `no room on this
+node for ...`); the job is requeued and held. After fixing: `scontrol update nodename=<node>
 state=resume`, then `scontrol release <id>`.
 
 #### Who cleans what
@@ -527,7 +562,8 @@ state=resume`, then `scontrol release <id>`.
 | What | Cleaned by | When |
 |---|---|---|
 | inputs bucket: manifests, archives | controller, `hpc-bb-stage cleanup`, hourly | manifest: job gone from `squeue`, over 1 h old; archive: 7 days unused. Bucket lifecycle 60 days as a backstop |
-| `/scratch/<id>` on the node, `_inputs/` included | Epilog | job end, after the last copy |
+| `/scratch/<id>` on the node (`_inputs/` holds only links) | Epilog | job end, after the last copy |
+| shared input copies, `/scratch/.inputs/` on the node | Prolog of a later job (make room) | only when a new copy doesn't fit: copies no running job uses go first, least recently used first. Otherwise they stay until the node is deleted |
 | the node | Slurm (suspend) | idle for a while |
 | results bucket | bucket lifecycle | 30 days after last write |
 | on-prem results (`<dest>/<user>/`) | only the user | never automatically |
