@@ -17,7 +17,11 @@ describes how it is built.
 > (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
 > tasks), 4 uploads at once, 5 GB inputs, one shared read-only copy per
 > node (8-task array, 2026-12-02: 4 tasks starting in the same second on
-> one node, one unpack, three reuses); requeue not tested yet. Paths marked *TBD* are
+> one node, one unpack, three reuses), requeue with inputs (job 621,
+> 2026-12-03: second run went on after step 14 of 30, log and inputs
+> back), a lost VM (job 622, 2026-12-03, VM deleted mid-job: Slurm noticed
+> after ~5.5 min, the job went on on another node after the last step the
+> dead VM wrote). Paths marked *TBD* are
 > still open.
 
 Diagram: [running-jobs.drawio](running-jobs.drawio) (open in draw.io).
@@ -54,6 +58,19 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 - **Keep the log of every run:** a requeued job starts again with the same
   output file, and Slurm empties it unless `--open-mode=append` is set (the
   first run's lines, restored from the bucket, would be overwritten).
+  Between the runs the log shows two lines that look worse than they are:
+  ```
+  error: *** JOB 621 ON gcp-8c32rspoteuw4-0 CANCELLED AT ... DUE TO JOB REQUEUE ***
+  error: *** REASON: burst_buffer/lua: Stage-out in progress ***
+  ```
+  That's normal for a requeue: the job starts again by itself (after about
+  2 minutes) and continues from its last copied files. The "stage-out"
+  reason is Slurm's wording; nothing is staged out.
+  After a **spot preemption** there is no such line: the VM is gone before
+  anything can be written, so the log goes straight from the first run's
+  last line to the next run's first. Meanwhile `squeue` still shows the job
+  `R` on the lost node for about 5 minutes, until Slurm notices; then it
+  starts again on another node, usually 3-4 minutes later.
 - **`/mnt/shared` is read-only** on cloud nodes and has no `tmp`: it is
   the current data version, not the on-prem share. Big files read fast
   from it; indexes, databases and many small files don't: copy or unpack
