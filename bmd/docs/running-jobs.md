@@ -21,7 +21,8 @@ describes how it is built.
 > 2026-12-03: second run went on after step 14 of 30, log and inputs
 > back), a lost VM (job 622, 2026-12-03, VM deleted mid-job: Slurm noticed
 > after ~5.5 min, the job went on on another node after the last step the
-> dead VM wrote). Paths marked *TBD* are
+> dead VM wrote), the hourly inputs cleanup (2026-12-03: 8 manifests of
+> finished jobs removed, archives kept). Paths marked *TBD* are
 > still open.
 
 Diagram: [running-jobs.drawio](running-jobs.drawio) (open in draw.io).
