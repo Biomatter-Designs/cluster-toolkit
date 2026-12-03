@@ -12,11 +12,14 @@ describes how it is built.
 > `-europe-west1`, copied by bmd-ansible `hpc_data_sync`); job output end to
 > end on the node (Prolog, 2-minute copy, requeue restore, Epilog); the
 > pull to on-prem (bmd-ansible `hpc_results_pull`), moved on 2026-12-03 from
-> a test folder on the login node to `/mnt/shared/cloud_results`; a job's own
+> a test folder on the login node to `/mnt/shared/cloud_results`; the
+> `cli_filter` (sets or checks cloud jobs' `--chdir`, `-o`, `-e`,
+> `--open-mode` at `sbatch`; written 2026-12-03, not tested on the cluster
+> yet); a job's own
 > results folder (`#BB_LUA results`, 2026-12-03: copied to a new folder,
 > an unusable folder reported in `NOT-COPIED.txt`, a wrong line refused at
 > `sbatch`). Not yet: publishing
-> from on-prem NFS into the main bucket, the `cli_filter`. Job inputs
+> from on-prem NFS into the main bucket. Job inputs
 > (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
 > tasks), 4 uploads at once, 5 GB inputs, one shared read-only copy per
 > node (8-task array, 2026-12-02: 4 tasks starting in the same second on
@@ -45,17 +48,22 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   from the start, is yours (0700), and is the only place that comes back.
   Anything written to `/tmp`, `$HOME` or elsewhere on a cloud node is lost
   when the node goes.
-- **Start there.** The directory you submit from (an on-prem path) doesn't
-  exist on cloud nodes; Slurm then logs `couldn't chdir ... going to /tmp`
-  and starts in `/tmp`. Until the `cli_filter` does it for you, start in
-  `/scratch` (it exists on every cloud node) and `cd` into the job's folder:
+- **Start there.** The folder you submit from (an on-prem path) doesn't
+  exist on cloud nodes. For a job on a cloud partition, `sbatch` takes care
+  of it: whatever you don't set, it sets to
 
   ```
   #SBATCH --chdir=/scratch
-  #SBATCH -o /scratch/%j/slurm-%j.out
+  #SBATCH -o /scratch/%j/slurm-%j.out       # arrays: slurm-%A_%a.out
   #SBATCH --open-mode=append
-  cd "/scratch/$SLURM_JOB_ID"
   ```
+
+  and says so in one line (`cloud job: set ...`). Your script then only
+  needs `cd "/scratch/$SLURM_JOB_ID"` first. Writing the lines yourself is
+  fine too. `sbatch` **refuses** a cloud job whose `-o` or `-e` points
+  elsewhere than `/scratch/%j/...` (the log would never come back), and one
+  sent to on-prem and cloud partitions in the same `-p` (a cloud job's
+  paths don't work on-prem); the message says what to change.
 
   Interactively: `srun --chdir="/scratch/$SLURM_JOB_ID" ...` from the
   `salloc` shell, and `--chdir=/scratch` on any `srun --jobid ... --overlap`.
@@ -469,6 +477,8 @@ doesn't show up as `FAILED`, it stays held (steps 2 and 3).
 | job fails with `Permission denied` or `Read-only file system` on a file in `_inputs/` | inputs are read-only | copy that file into the job's folder first (`cp _inputs/x/file .`) and use the copy |
 | `R`, but `_inputs/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
 | no `/mnt/shared/cloud_results/$USER/$id/` | not fetched yet (up to 4 min), output not under `/scratch/<id>/`, or the job has a `#BB_LUA results` line (then they are in that folder) | wait; check `-o`, `--chdir` and `#BB_LUA results` in the script |
+| `sbatch` fails, message starts `cloud job: -o ...` or `-e ...` | the log file isn't under `/scratch/%j/` | use `-o /scratch/%j/<name>`, or leave `-o` out |
+| `sbatch` fails, message has `mixes on-prem and cloud partitions` | `-p` lists both kinds | submit to cloud partitions only, or on-prem only |
 | `sbatch` fails, message starts `results:` | the `#BB_LUA results` line is wrong | fix it as the message says, submit again |
 | `/mnt/shared/cloud_results/$USER/$id.NOT-COPIED.txt` | the job's `results` folder can't be used: the file says why | fix the folder (permissions, or ask the admins to mount the project on the login node); the next copy goes through |
 
@@ -584,11 +594,15 @@ anything but regular files, and copies only files owned by the job's user.
 A restore fills a new root-owned directory and hands it to the user only
 when done.
 
-**Defaults for users:** a `cli_filter` (Lua) on the login node sets
-`--chdir=/scratch/%j` and `--output=/scratch/%j/slurm-%j.out` for jobs on
-`gcp*` partitions, unless the user set them. Without it, a cloud job starts
-in the submit directory (usually the on-prem home), which doesn't exist on
-cloud nodes. It runs as the user, so it's a convenience, not a control.
+**Defaults for users:** a `cli_filter` (Lua, bmd-ansible
+`slurmctld_install`, `cli_filter.lua` next to `slurm.conf`, fetched by the
+login node like `slurm.conf`) runs inside `sbatch`. For jobs with a cloud
+partition (any not in `slurm_partitions`) it sets `--chdir=/scratch`,
+`-o /scratch/%j/slurm-%j.out` and `--open-mode=append` when not set, and
+refuses `-o`/`-e` outside `/scratch/%j/` and `-p` lists mixing on-prem and
+cloud partitions. Without it, a cloud job starts in the submit directory,
+which doesn't exist on cloud nodes (Slurm falls back to `/tmp`, whose files
+are lost). It runs as the user, so it's a convenience, not a control.
 
 ### Where the `#BB_LUA` lines are handled
 
