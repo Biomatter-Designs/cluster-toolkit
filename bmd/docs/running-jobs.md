@@ -92,7 +92,48 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   within a few minutes, also while the job runs: on the login node and the
   on-prem compute nodes. Only you can open your folder; others see its
   name in `/mnt/shared/cloud_results`, nothing inside.
-  They are kept there; the bucket copy is deleted after 30 days.
+  They are kept there; the bucket copy is deleted after 30 days. To send
+  them somewhere else, see the next section.
+
+## Where results go: `#BB_LUA results`
+
+Without anything in the script, a cloud job's results go to
+`/mnt/shared/cloud_results/$USER/<jobid>/` (above). To send one job's
+results to a folder of your choice instead, for example the project's,
+add one line to the job script:
+
+```
+#!/bin/bash -l
+#SBATCH -p gcp-euw4-8c32rspot
+#SBATCH --chdir=/scratch
+#SBATCH -o /scratch/%j/slurm-%j.out
+#BB_LUA results /mnt/shared/projects/RAD-2057_1d_optimization/runs
+cd "/scratch/$SLURM_JOB_ID"
+my-tool --out result.csv
+```
+
+Everything the job writes in `/scratch/$SLURM_JOB_ID/` (its log included)
+then appears in
+`/mnt/shared/projects/RAD-2057_1d_optimization/runs/<jobid>/`, every few
+minutes while it runs and once more at the end, **instead of** in
+`cloud_results`. Each job gets its own `<jobid>/` folder, so several
+jobs, also of different people, can share one folder.
+
+| | |
+|---|---|
+| Allowed folders | anything under `/mnt/shared/tmp` or `/mnt/shared/projects`, that is also **mounted on the login node** (`tmp`, and the projects mounted there; ask the admins for another project) |
+| Missing folders | created for you, as you, like `mkdir -p` |
+| Permissions | the copy is written **as you**: it works only where you may write anyway. Folders `rwxr-x---`, files `rw-r-----`, so the folder's group (the project team) can read them, others can't |
+| One line per job | at most one `results` line; jobs of an array all go to the same folder, each task in its own `<jobid>/` |
+| On-prem jobs | the line is ignored: they write straight to the storage anyway |
+
+A wrong line (relative path, outside those folders, two lines) is refused
+at `sbatch` with a message starting `results:`. If the folder can't be
+used when the results arrive (not mounted on the login node, no
+permission), nothing is copied there and
+`/mnt/shared/cloud_results/$USER/<jobid>.NOT-COPIED.txt` says why. The
+results stay in the cloud for 30 days, and the copy is tried again every 2
+minutes: once you fix the folder, they arrive and the note goes away.
 
 ## Job inputs: `#BB_LUA stage_in`
 
@@ -424,7 +465,9 @@ doesn't show up as `FAILED`, it stays held (steps 2 and 3).
 | `PD`, held, `launch failed requeued held` | the node couldn't prepare the job (step 3) | send the admins the job ID |
 | job fails with `Permission denied` or `Read-only file system` on a file in `_inputs/` | inputs are read-only | copy that file into the job's folder first (`cp _inputs/x/file .`) and use the copy |
 | `R`, but `_inputs/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
-| no `/mnt/shared/cloud_results/$USER/$id/` | not fetched yet (up to 4 min) or output not under `/scratch/<id>/` | wait; check `-o` and `--chdir` in the script |
+| no `/mnt/shared/cloud_results/$USER/$id/` | not fetched yet (up to 4 min), output not under `/scratch/<id>/`, or the job has a `#BB_LUA results` line (then they are in that folder) | wait; check `-o`, `--chdir` and `#BB_LUA results` in the script |
+| `sbatch` fails, message starts `results:` | the `#BB_LUA results` line is wrong | fix it as the message says, submit again |
+| `/mnt/shared/cloud_results/$USER/$id.NOT-COPIED.txt` | the job's `results` folder can't be used: the file says why | fix the folder (permissions, or ask the admins to mount the project on the login node); the next copy goes through |
 
 ## For admins: how it works
 
