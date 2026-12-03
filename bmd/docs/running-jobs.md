@@ -12,7 +12,10 @@ describes how it is built.
 > `-europe-west1`, copied by bmd-ansible `hpc_data_sync`); job output end to
 > end on the node (Prolog, 2-minute copy, requeue restore, Epilog); the
 > pull to on-prem (bmd-ansible `hpc_results_pull`), moved on 2026-12-03 from
-> a test folder on the login node to `/mnt/shared/cloud_results`. Not yet: publishing
+> a test folder on the login node to `/mnt/shared/cloud_results`; a job's own
+> results folder (`#BB_LUA results`, 2026-12-03: copied to a new folder,
+> an unusable folder reported in `NOT-COPIED.txt`, a wrong line refused at
+> `sbatch`). Not yet: publishing
 > from on-prem NFS into the main bucket, the `cli_filter`. Job inputs
 > (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
 > tasks), 4 uploads at once, 5 GB inputs, one shared read-only copy per
@@ -587,6 +590,19 @@ when done.
 in the submit directory (usually the on-prem home), which doesn't exist on
 cloud nodes. It runs as the user, so it's a convenience, not a control.
 
+### Where the `#BB_LUA` lines are handled
+
+The `#BB_LUA` lines are read in three places; none of them runs on a cloud
+node:
+
+| What | Where, as | When | Does | Logs |
+|---|---|---|---|---|
+| `burst_buffer.lua`, `slurm_bb_job_process` | controller, inside slurmctld | at `sbatch` | checks the lines' text only (`stage_in`, `results`); a bad line rejects the job, the user sees the message at once | only the user's `sbatch` error; nothing in a log |
+| `burst_buffer.lua`, `slurm_bb_data_in` | controller, a process of slurmctld's (`slurmscriptd`), as `slurm` | while the job is pending (`BurstBufferStageIn`) | cloud jobs only: `sudo -n hpc-bb-stage in <jobid> <uid>`, which sends the `stage_in` folders and writes the job's manifest; it skips `results` lines | `grep hpc-bb-stage /var/log/slurm/slurmctld.log` (one line per job, or the error that holds it); the sudo calls in `/var/log/auth.log`; `journalctl -t burst_buffer.lua` (Slurm's own debug lines) |
+| `hpc-bb-stage cleanup` | controller, root, hourly timer | hourly | manifests of finished jobs, archives unused 7 days | `journalctl -u hpc-bb-stage-cleanup` |
+| `hpc-results-dests` | login node, root, from the pull | every 2 min | reads the `results` line of each cloud job Slurm knows, once, and notes it in `/var/lib/hpc-results-pull-dests/<jobid>` | in the pull's journal, lines starting `hpc-results-dests:` (only problems) |
+| `hpc-results-pull` | login node, root (the copies as the user) | every 2 min | bucket → `cloud_results/<user>/`, or a job's own folder | `journalctl -u hpc-results-pull`: `pulled ...` per run; `<user> job <id>: not copied to ...` when a job's folder can't be used (the user gets `<id>.NOT-COPIED.txt` with the same reason) |
+
 ### Following a job from the inside
 
 The commands, by host, with what good looks like. `1234` stands for the
@@ -594,7 +610,7 @@ job ID.
 
 | Step | Where, as | Look at | Good |
 |---|---|---|---|
-| 1 | controller | `burst_buffer.lua` (`slurm_bb_job_process`), runs inside slurmctld at `sbatch` | only rejects with `stage_in: ...` |
+| 1 | controller | `burst_buffer.lua` (`slurm_bb_job_process`), runs inside slurmctld at `sbatch` | only rejects with `stage_in: ...` or `results: ...` |
 | 2 | controller, root | `grep hpc-bb-stage /var/log/slurm/slurmctld.log \| tail` | `job 1234: 1 input(s) ready: bbdemo` |
 | 2 | controller, root | `grep hpc-bb-stage /var/log/auth.log \| tail -n 3` | `slurm` ran `/usr/local/sbin/hpc-bb-stage in 1234 ...` through sudo |
 | 2 | controller, root | `/run/hpc-bb-stage/` (token, locks), `/var/lib/hpc-bb-stage/seen/` (last use per archive) | |
@@ -605,7 +621,8 @@ job ID.
 | 3 | node, root | `cat /var/lib/hpc-scratch-sync/1234.json` | the job is registered for the copy |
 | 4 | node, root | `systemctl list-timers hpc-scratch-sync.timer`, `journalctl -u hpc-scratch-sync \| tail` | runs every 2 min, no errors |
 | 4 | node, root | `gcloud storage ls -l gs://bmd-hpc-results/<user>/1234/` | the job's files, no `_inputs/` |
-| 5 | login node, root | `journalctl -u hpc-results-pull \| tail` | `pulled ...`, not `failed at step: ...` |
+| 5 | login node, root | `journalctl -u hpc-results-pull \| tail` | `pulled ...`, not `failed at step: ...`; no `not copied to ...` for the job |
+| 5 | login node, root | `cat /var/lib/hpc-results-pull-dests/1234` | `{"user": ..., "folder": ""}` (default) or the job's own folder |
 | 6 | node, root | `journalctl -t hpc-epilog \| tail` | last copy, `/scratch/1234` deleted |
 | 6 | controller, root | `journalctl -u hpc-bb-stage-cleanup \| tail` | the job's manifest removed once it left `squeue` (and is over 1 h old) |
 
