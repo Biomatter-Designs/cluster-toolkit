@@ -505,17 +505,18 @@ Everything below is for the people running the cluster: how each path is
 built, where it logs, and why it was built this way. Roles in bmd-ansible:
 `hpc_inputs_stage` (controller, job inputs), `hpc_cloud_storage_install`
 (cloud nodes: data mount, Prolog/Epilog, copy to the results bucket),
-`hpc_results_pull` (login node), `hpc_data_sync` (operator and an on-prem
-compute node, publishes the on-prem data to the data buckets).
+`hpc_results_pull` (login node), `hpc_data_publish` (operator and an
+on-prem compute node, uploads the on-prem data to the main data bucket),
+`hpc_data_sync` (operator, copies the data bucket to other regions).
 
 ### Read-only data
 
 ```
-Semaphore "Publish data to cloud" (playbook hpc_data_sync_playbook.yml, bmd-ansible role hpc_data_sync)
+Semaphore "Publish data to cloud" (bmd-ansible playbook hpc_data_publish_playbook.yml, role hpc_data_publish)
   1. stops if a cloud node is up (sinfo); picks an idle on-prem upload node (today hq-gpu-00)
   2. upload node: /mnt/shared/<folder> ──gcloud storage rsync──► gs://bmd-hpc-data-europe-west4/data/<folder>/
                   (all of datasets, db, models, or chosen folders, e.g. datasets/proteinX)
-  3. operator:    gs://bmd-hpc-data-europe-west4/data/ ──rsync inside Google──► gs://bmd-hpc-data-<region>/data/ (every other region)
+the other regions' buckets: filled separately (not by the publish)
 cloud node:   gs://bmd-hpc-data-<its region>/data/ ──gcsfuse, read-only, mounted by root at boot──► /mnt/shared
 ```
 
@@ -523,7 +524,7 @@ cloud node:   gs://bmd-hpc-data-<its region>/data/ ──gcsfuse, read-only, mou
 `_READY`; dropped because the data changes a few times a month and can be
 published at quiet times). Each run copies **only what changed**, compared
 by size and modification time, and **deletes in the cloud what was deleted
-on-prem** (inside the published folder only). Every step uses the
+on-prem** (inside the published folder only). The upload uses the
 `hpc-data-sync` account with a fresh 1-hour token from Vault per folder;
 the operator sends it to the upload node over SSH on stdin, where it stays
 in memory, root-only, for the upload. A run cut off by a token's hour is
@@ -534,15 +535,14 @@ file list for its whole life (fast `ls`/`stat`; each request to the bucket
 costs 40-50 ms). Changing the data under a running node would give its jobs
 a mix of old and new files, or read errors. Nodes are deleted a few minutes
 after their last job, so a quiet moment (e.g. a weekend) is easy to find;
-`-e hpc_data_sync_force=true` overrides the check.
+`-e hpc_data_publish_force=true` overrides the check.
 
 **Safety:** a share that isn't mounted, or a folder that's missing or empty,
-on the upload node is refused (it would delete its cloud copy); so is
-copying to the other regions from an empty main bucket. Links are never
-followed. Only files every user can read on-prem are published: root on
+on the upload node is refused (it would delete its cloud copy). Links are
+never followed. Only files every user can read on-prem are published: root on
 the upload node is squashed on the storage server.
-A dry run (`-e hpc_data_sync_dry_run=true`) shows what would be uploaded,
-copied and deleted.
+A dry run (`-e hpc_data_publish_dry_run=true`) shows what would be
+uploaded and deleted.
 
 Each region has its own copy with the same layout inside:
 
