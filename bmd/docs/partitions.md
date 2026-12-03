@@ -118,8 +118,8 @@ depends on the case:
 |---|---|---|
 | **No capacity** (`ZONE_RESOURCE_POOL_EXHAUSTED`, stockout) or **quota exceeded** | `resume.py` powers the node down again (`%` in `sinfo`), after 300 s it is `idle~` and usable. Batch jobs go back to the queue and retry by themselves | none for `sbatch`; `srun`/`salloc` fail at once, start them again. Quota: raise it in the GCP console |
 | **Any other start error** (template, permissions, token) | node marked `down~` | fix the cause, then `scontrol update nodename=<node> state=power_down_force` |
-| **A running VM disappears** (spot preemption, VM deleted) | slurmctld notices only when slurmd stops answering: about 5 minutes (`SlurmdTimeout` 300 s), meanwhile the job shows `R` on the lost node. Then it marks the node down (`NODE_FAIL`) and requeues its jobs, which start on another node; the node stays down (tested 2026-12-03, job 622) | `scontrol update nodename=<node> state=power_down_force` |
+| **A running VM disappears** (spot preemption, VM deleted) | slurmctld notices only when slurmd stops answering: about 5 minutes (`SlurmdTimeout` 300 s), meanwhile the job shows `R` on the lost node. Then it marks the node down (`NODE_FAIL`) and requeues its jobs, which start on another node. About 5 minutes later Slurm powers the down node off like any idle node, and it is usable again (`idle~`) (tested 2026-12-03, job 622) | none |
 
-The last two are not reset automatically yet (bmd-ansible
+A start error is not reset automatically yet (bmd-ansible
 `docs/infrastructure.md`, "Not built yet"). For GPUs that are hard to get:
 submit with `sbatch` and wait.
