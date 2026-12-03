@@ -51,7 +51,7 @@
         <mxCell id="vault" value="&lt;b&gt;Vault&lt;/b&gt; secrets.biomatter.com&lt;br&gt;1-hour Google tokens, no keys&lt;br&gt;AppRoles: slurm-controller, slurm-login, ansible" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
           <mxGeometry x="40" y="620" width="250" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="admin" value="&lt;b&gt;Admin&lt;/b&gt; publishes reference data&lt;br&gt;new vNNNN/, _READY written last&lt;br&gt;(console now, later from NFS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+        <mxCell id="admin" value="&lt;b&gt;Admin&lt;/b&gt; publishes reference data&lt;br&gt;Semaphore: NFS → data/&lt;br&gt;(only changes, no cloud node up)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
           <mxGeometry x="310" y="620" width="250" height="90" as="geometry" />
         </mxCell>
         <mxCell id="legend" value="&lt;b&gt;Rules&lt;/b&gt;&lt;br&gt;• users never get Google credentials (metadata server: root only)&lt;br&gt;• only /scratch/&amp;lt;jobid&amp;gt; comes back; /tmp, $HOME on nodes are lost&lt;br&gt;• root never follows links, never writes into a user's folder&lt;br&gt;• _inputs/ never comes back&lt;br&gt;• one way each: data and inputs in, results out" style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=11;" vertex="1" parent="1">
@@ -68,7 +68,7 @@
         <mxCell id="scratch" value="&lt;b&gt;/scratch/&amp;lt;jobid&amp;gt;&lt;/b&gt;&lt;br&gt;user's, 0700, boot disk&lt;br&gt;the job works here" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
           <mxGeometry x="720" y="215" width="190" height="90" as="geometry" />
         </mxCell>
-        <mxCell id="mnt" value="&lt;b&gt;/mnt/shared&lt;/b&gt;&lt;br&gt;gcsfuse, read-only&lt;br&gt;newest ready vNNNN&lt;br&gt;(mounted at boot)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+        <mxCell id="mnt" value="&lt;b&gt;/mnt/shared&lt;/b&gt;&lt;br&gt;gcsfuse, read-only&lt;br&gt;the bucket's data/&lt;br&gt;(mounted at boot)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="930" y="215" width="190" height="90" as="geometry" />
         </mxCell>
         <mxCell id="sync" value="&lt;b&gt;hpc-scratch-sync&lt;/b&gt;&lt;br&gt;timer every 2 min&lt;br&gt;+ copy at shutdown (preemption)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
@@ -82,7 +82,7 @@
         </mxCell>
 
         <!-- GCP: buckets -->
-        <mxCell id="data_euw4" value="&lt;b&gt;bmd-hpc-data-europe-west4&lt;/b&gt; (main)&lt;br&gt;v0002/ v0003/ … + _READY" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+        <mxCell id="data_euw4" value="&lt;b&gt;bmd-hpc-data-europe-west4&lt;/b&gt; (main)&lt;br&gt;data/{datasets,db,models}" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
           <mxGeometry x="1190" y="110" width="290" height="80" as="geometry" />
         </mxCell>
         <mxCell id="data_euw1" value="&lt;b&gt;bmd-hpc-data-europe-west1&lt;/b&gt; (copy)&lt;br&gt;newest version, old ones deleted&lt;br&gt;(each bucket keeps its newest two)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
@@ -106,7 +106,7 @@
             <Array as="points"><mxPoint x="590" y="665" /><mxPoint x="590" y="70" /><mxPoint x="1335" y="70" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_datasync" value="② hpc_data_sync: newest ready version, _READY last" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="data_euw1">
+        <mxCell id="e_datasync" value="② hpc_data_sync: rsync data/ inside Google" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="data_euw1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e_operator_sync" value="runs (token hpc-data-sync)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeColor=#6c8ebf;fontSize=10;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="operator" target="data_euw1">
@@ -114,7 +114,7 @@
             <Array as="points"><mxPoint x="1160" y="540" /><mxPoint x="1160" y="268" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e_mount" value="③ gcsfuse --only-dir vNNNN" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="mnt">
+        <mxCell id="e_mount" value="③ gcsfuse --only-dir data" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#6c8ebf;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="data_euw4" target="mnt">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="1025" y="150" /></Array>
           </mxGeometry>

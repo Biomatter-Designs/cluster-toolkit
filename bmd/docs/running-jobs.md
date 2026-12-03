@@ -19,8 +19,9 @@ describes how it is built.
 > a job's own
 > results folder (`#BB_LUA results`, 2026-12-03: copied to a new folder,
 > an unusable folder reported in `NOT-COPIED.txt`, a wrong line refused at
-> `sbatch`). Not yet: publishing
-> from on-prem NFS into the main bucket. Job inputs
+> `sbatch`); publishing from on-prem NFS into the data buckets (one live
+> `data/` copy instead of versions; written 2026-12-03, not tested yet).
+> Job inputs
 > (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
 > tasks), 4 uploads at once, 5 GB inputs, one shared read-only copy per
 > node (8-task array, 2026-12-02: 4 tasks starting in the same second on
@@ -39,7 +40,7 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 
 | What | Path | Direction |
 |---|---|---|
-| **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; published as versions (by hand for now, later from NFS) | on-prem → cloud, by admins |
+| **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; one copy of the on-prem shares, published from NFS by admins (Semaphore, while no cloud node is up) | on-prem → cloud, by admins |
 | **A job's own inputs** | `#BB_LUA stage_in` in the job script: the controller sends the folder to the inputs bucket while the job is pending, the node unpacks it into `/scratch/<jobid>/_inputs/` (below) | on-prem → cloud, per job, by the user |
 | **Outputs** | `/scratch/<jobid>/` → results bucket (every 2 min, at the end, at preemption) → login node pulls into `/mnt/shared/cloud_results/<user>/<jobid>/` | cloud → on-prem, automatic |
 
@@ -98,7 +99,9 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   `R` on the lost node for about 5 minutes, until Slurm notices; then it
   starts again on another node, usually 3-4 minutes later.
 - **`/mnt/shared` is read-only** on cloud nodes and has no `tmp`: it is
-  the current data version, not the on-prem share. Big files read fast
+  a copy of the on-prem `datasets`, `db` and `models`, as of the last
+  publish (usually within a couple of weeks; admins publish after
+  changes), not the on-prem share itself. Big files read fast
   from it; indexes, databases and many small files don't: copy or unpack
   those to `/scratch/$SLURM_JOB_ID` first ("Reading shared data" below).
 - **Inputs:** `#BB_LUA stage_in` lines (below) put them in
@@ -502,30 +505,49 @@ Everything below is for the people running the cluster: how each path is
 built, where it logs, and why it was built this way. Roles in bmd-ansible:
 `hpc_inputs_stage` (controller, job inputs), `hpc_cloud_storage_install`
 (cloud nodes: data mount, Prolog/Epilog, copy to the results bucket),
-`hpc_results_pull` (login node), `hpc_data_sync` (operator, copies the data
-bucket to other regions).
+`hpc_results_pull` (login node), `hpc_data_sync` (operator and an on-prem
+compute node, publishes the on-prem data to the data buckets).
 
 ### Read-only data
 
 ```
-on-prem NFS ──(by hand for now)──► main bucket ──► hpc_data_sync ──► bmd-hpc-data-<region> (every other region)
-                                   (europe-west4)                      │  versioned prefix, _READY written last
-                                                   cloud node ◄────────┘  gcsfuse, read-only, mounted by root
+Semaphore "Publish data to cloud" (playbook hpc_data_sync_playbook.yml, bmd-ansible role hpc_data_sync)
+  1. stops if a cloud node is up (sinfo); picks an idle on-prem upload node (today hq-gpu-00)
+  2. upload node: /mnt/shared/<folder> ──gcloud storage rsync──► gs://bmd-hpc-data-europe-west4/data/<folder>/
+                  (all of datasets, db, models, or chosen folders, e.g. datasets/proteinX)
+  3. operator:    gs://bmd-hpc-data-europe-west4/data/ ──rsync inside Google──► gs://bmd-hpc-data-<region>/data/ (every other region)
+cloud node:   gs://bmd-hpc-data-<its region>/data/ ──gcsfuse, read-only, mounted by root at boot──► /mnt/shared
 ```
 
-The sync (bmd-ansible `hpc_data_sync`, run by hand or from Semaphore after
-publishing) copies the main bucket's newest ready version to each region
-that doesn't have it yet, bucket to bucket, `_READY` last (nodes only mount
-the newest, so older versions aren't copied). Then it deletes old
-versions in every bucket, the main one too: each keeps its newest two
-(nodes that booted before the newest still have the one before mounted).
-To drop files, publish a new version without them.
+**One live copy, no versions** (until 2026-12-03: `vNNNN/` folders with
+`_READY`; dropped because the data changes a few times a month and can be
+published at quiet times). Each run copies **only what changed**, compared
+by size and modification time, and **deletes in the cloud what was deleted
+on-prem** (inside the published folder only). Every step uses the
+`hpc-data-sync` account with a fresh 1-hour token from Vault per folder;
+the operator sends it to the upload node over SSH on stdin, where it stays
+in memory, root-only, for the upload. A run cut off by a token's hour is
+finished by the next one.
+
+**Why publish only while no cloud node is up:** a node caches the data's
+file list for its whole life (fast `ls`/`stat`; each request to the bucket
+costs 40-50 ms). Changing the data under a running node would give its jobs
+a mix of old and new files, or read errors. Nodes are deleted a few minutes
+after their last job, so a quiet moment (e.g. a weekend) is easy to find;
+`-e hpc_data_sync_force=true` overrides the check.
+
+**Safety:** a share that isn't mounted, or a folder that's missing or empty,
+on the upload node is refused (it would delete its cloud copy); so is
+copying to the other regions from an empty main bucket. Links are never
+followed. Only files every user can read on-prem are published: root on
+the upload node is squashed on the storage server.
+A dry run (`-e hpc_data_sync_dry_run=true`) shows what would be uploaded,
+copied and deleted.
 
 Each region has its own copy with the same layout inside:
 
 ```
-gs://bmd-hpc-data-<region>/v0001/{datasets,db,models}/...
-                           v0001/_READY        ← written last; nodes use the newest ready version
+gs://bmd-hpc-data-<region>/data/{datasets,db,models}/...
 ```
 
 Nodes don't derive the bucket from their region: the blueprint passes it
@@ -533,13 +555,13 @@ as node metadata (`hpc-data-bucket`, from `vars.data_bucket_<region>` via
 `node_metadata_<region>`, per nodeset), and the
 mount reads that. The region in the name is only for people.
 
-At boot the node mounts the newest ready version on `/mnt/shared`,
-read-only for everyone: `gs://<bucket>/v0001/datasets/x` is
+At boot the node mounts the bucket's `data/` folder on `/mnt/shared`,
+read-only for everyone: `gs://<bucket>/data/datasets/x` is
 `/mnt/shared/datasets/x`. The paths match the on-prem NFS shares
 (`/mnt/shared/{datasets,db,models}`), but on cloud nodes all of
 `/mnt/shared` is read-only and there is no `/mnt/shared/tmp`: jobs write to
 `/scratch/<jobid>`.
-A new version reaches only nodes that boot after it is published. slurmd
+New data reaches only nodes that boot after it is published. slurmd
 starts only after the mount: if it fails, the node never registers, the
 controller marks it down after `ResumeTimeout` and the job is requeued;
 `journalctl -u hpc-data-mount` on the node says why.

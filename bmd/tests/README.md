@@ -16,18 +16,19 @@ here is installed or run automatically; each is run by hand when needed.
 ## Read speed of `/mnt/shared`
 
 **1. Test data.** In Cloud Shell (inside Google, so the ~23 GiB don't
-cross the office WAN), into the newest ready version of the data bucket:
+cross the office WAN), into the data bucket's `data/` folder:
 
 ```
-V=$(gcloud storage ls 'gs://bmd-hpc-data-europe-west4/v*/_READY' | sort -V | tail -1 | cut -d/ -f4); echo "$V"
-nohup bash make-perfdata.sh "gs://bmd-hpc-data-europe-west4/$V/_perftest" > perfdata.log 2>&1 &
+nohup bash make-perfdata.sh "gs://bmd-hpc-data-europe-west4/data/_perftest" > perfdata.log 2>&1 &
 tail -f perfdata.log
 ```
 
-Ctrl-C ends only the `tail`. If Cloud Shell disconnects, run the two
-first lines again: what's already uploaded is skipped. The node mount is
-read-only; the bucket itself is written by you, as for any published
-version.
+Ctrl-C ends only the `tail`. If Cloud Shell disconnects, run the first
+line again: what's already uploaded is skipped. The node mount is
+read-only; the bucket itself is written by you. The publish from NFS
+leaves `data/_perftest` alone (it syncs only `data/datasets`, `data/db`,
+`data/models`), but copies it to the other regions; delete it by hand
+when the tests are done: `gcloud storage rm -r gs://bmd-hpc-data-europe-west4/data/_perftest`.
 
 **2. Fresh nodes.** Nodes cache the bucket's listing for good, so only
 nodes started after step 1 see `_perftest/`. Before submitting, every node
