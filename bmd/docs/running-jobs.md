@@ -14,8 +14,9 @@ describes how it is built.
 > pull to on-prem (bmd-ansible `hpc_results_pull`), moved on 2026-12-03 from
 > a test folder on the login node to `/mnt/shared/cloud_results`; the
 > `cli_filter` (sets or checks cloud jobs' `--chdir`, `-o`, `-e`,
-> `--open-mode` at `sbatch`; written 2026-12-03, not tested on the cluster
-> yet); a job's own
+> `--open-mode` at `sbatch`; tested 2026-12-03, job 694 and after: defaults
+> reach the job, wrong `-o` and mixed partitions refused, on-prem untouched);
+> a job's own
 > results folder (`#BB_LUA results`, 2026-12-03: copied to a new folder,
 > an unusable folder reported in `NOT-COPIED.txt`, a wrong line refused at
 > `sbatch`). Not yet: publishing
@@ -50,26 +51,39 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   when the node goes.
 - **Start there.** The folder you submit from (an on-prem path) doesn't
   exist on cloud nodes. For a job on a cloud partition, `sbatch` takes care
-  of it: whatever you don't set, it sets to
+  of it (the `cli_filter`, below): whatever you don't set, it sets to
 
   ```
-  #SBATCH --chdir=/scratch
-  #SBATCH -o /scratch/%j/slurm-%j.out       # arrays: slurm-%A_%a.out
-  #SBATCH --open-mode=append
+  #SBATCH --chdir=/scratch                  # start in /scratch, which every cloud node has
+  #SBATCH -o /scratch/%j/slurm-%j.out       # the log in the job's folder (arrays: slurm-%A_%a.out)
+  #SBATCH --open-mode=append                # a requeued job adds to its log instead of emptying it
   ```
 
-  and says so in one line (`cloud job: set ...`). Your script then only
-  needs `cd "/scratch/$SLURM_JOB_ID"` first. Writing the lines yourself is
-  fine too. `sbatch` **refuses** a cloud job whose `-o` or `-e` points
-  elsewhere than `/scratch/%j/...` (the log would never come back), and one
-  sent to on-prem and cloud partitions in the same `-p` (a cloud job's
-  paths don't work on-prem); the message says what to change.
+  and says so in one line:
+
+  ```
+  sbatch: lua: cloud job: set --chdir=/scratch -o /scratch/%j/slurm-%j.out --open-mode=append; ...
+  ```
+
+  Your script then only needs `cd "/scratch/$SLURM_JOB_ID"` first. Writing
+  the lines yourself is fine too; then nothing is said.
+- **What `sbatch` refuses** for a cloud job, before anything runs (no job
+  is created, the message says what to change):
+  - `-o` or `-e` anywhere but `/scratch/%j/...` (or `/dev/null`): the log
+    would never come back, or the job would fail at start without any log;
+  - on-prem and cloud partitions in one `-p` (e.g.
+    `-p hq2080tig11r,gcp-euw4-8c32rspot`): Slurm runs a job in one of them,
+    and a cloud job's paths don't work on-prem. Submit to one kind only.
+
+  On-prem jobs, `srun` and `salloc` are never changed or refused by this.
 
   Interactively: `srun --chdir="/scratch/$SLURM_JOB_ID" ...` from the
   `salloc` shell, and `--chdir=/scratch` on any `srun --jobid ... --overlap`.
 - **Keep the log of every run:** a requeued job starts again with the same
-  output file, and Slurm empties it unless `--open-mode=append` is set (the
-  first run's lines, restored from the bucket, would be overwritten).
+  output file. Slurm's default (`--open-mode=truncate`) empties it at
+  start, so the first run's lines, restored from the bucket, would be lost;
+  with `--open-mode=append` (set for you, above) the second run's lines go
+  after them. For a job that runs once, the two are the same.
   Between the runs the log shows two lines that look worse than they are:
   ```
   error: *** JOB 621 ON gcp-8c32rspoteuw4-0 CANCELLED AT ... DUE TO JOB REQUEUE ***
@@ -602,7 +616,13 @@ partition (any not in `slurm_partitions`) it sets `--chdir=/scratch`,
 refuses `-o`/`-e` outside `/scratch/%j/` and `-p` lists mixing on-prem and
 cloud partitions. Without it, a cloud job starts in the submit directory,
 which doesn't exist on cloud nodes (Slurm falls back to `/tmp`, whose files
-are lost). It runs as the user, so it's a convenience, not a control.
+are lost). It runs as the user, so it's a convenience, not a control: the
+first check a job meets, which can change its settings or refuse it before
+it exists, but a user with their own Slurm client could skip it. What
+protects data and the system sits behind it and can't be skipped:
+`burst_buffer.lua` inside slurmctld, and the root helpers on the controller,
+the nodes and the login node, which do everything with users' files as the
+user. Tested 2026-12-03 (job 694 and after).
 
 ### Where the `#BB_LUA` lines are handled
 
