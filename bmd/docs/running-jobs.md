@@ -527,7 +527,8 @@ by size and modification time, and **deletes in the cloud what was deleted
 on-prem** (inside the published folder only). The upload uses the
 `hpc-data-sync` account with a fresh 1-hour token from Vault per folder;
 the operator sends it to the upload node over SSH on stdin, where it stays
-in memory, root-only, for the upload. A run cut off by a token's hour is
+in memory, readable only by the account that reads the shares (`bmd`), for
+the upload. A run cut off by a token's hour is
 finished by the next one.
 
 **Why publish only while no cloud node is up:** a node caches the data's
@@ -537,10 +538,12 @@ a mix of old and new files, or read errors. Nodes are deleted a few minutes
 after their last job, so a quiet moment (e.g. a weekend) is easy to find;
 `-e hpc_data_publish_force=true` overrides the check.
 
-**Safety:** a share that isn't mounted, or a folder that's missing or empty,
-on the upload node is refused (it would delete its cloud copy). Links are
-never followed. Only files every user can read on-prem are published: root on
-the upload node is squashed on the storage server.
+**Safety:** a share that isn't mounted, or a folder that's missing, empty or
+unreadable, on the upload node is refused (it would delete its cloud copy).
+Links are never followed. The shares are read as `bmd` (root is squashed on
+the storage server and may not read them). Everything published is readable
+by every cloud job, so data only some people may see doesn't belong in
+these shares.
 A dry run (`-e hpc_data_publish_dry_run=true`) shows what would be
 uploaded and deleted.
 
