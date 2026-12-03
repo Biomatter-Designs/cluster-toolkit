@@ -90,8 +90,8 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   replaced, not appended), in chunks every 2-4 minutes.
 - **Results** appear in `/mnt/shared/cloud_results/$USER/<jobid>/` on-prem
   within a few minutes, also while the job runs: on the login node and the
-  on-prem compute nodes. Only you can see your folder (`ls
-  /mnt/shared/cloud_results` itself says `Permission denied`, on purpose).
+  on-prem compute nodes. Only you can open your folder; others see its
+  name in `/mnt/shared/cloud_results`, nothing inside.
   They are kept there; the bucket copy is deleted after 30 days.
 
 ## Job inputs: `#BB_LUA stage_in`
@@ -390,7 +390,7 @@ is still running too. Good: `out.txt` and `result.txt`, owned by you, no
 
 `/mnt/shared/cloud_results` is a share on the storage server, mounted on
 the login node and the on-prem compute nodes. Your folder in it is yours
-only (0700); you can't list the others'.
+only (0700): the others see that it exists, not what's in it.
 
 ### 6. The end
 
