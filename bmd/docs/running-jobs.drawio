@@ -37,7 +37,7 @@
         <mxCell id="staging" value="&lt;b&gt;Staging&lt;/b&gt;&lt;br&gt;/var/lib/hpc-results-pull&lt;br&gt;(root only, mirrors the bucket)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="310" y="235" width="230" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="results_onprem" value="&lt;b&gt;Results&lt;/b&gt; &amp;lt;dest&amp;gt;/&amp;lt;user&amp;gt;/&amp;lt;jobid&amp;gt;/&lt;br&gt;test: /srv/cloud-results&lt;br&gt;later: /mnt/shared/tmp/cloud-results&lt;br&gt;user's, 0700 · nothing deleted" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+        <mxCell id="results_onprem" value="&lt;b&gt;Results&lt;/b&gt; /mnt/shared/cloud_results/&lt;br&gt;&amp;lt;user&amp;gt;/&amp;lt;jobid&amp;gt;/&lt;br&gt;user's, 0700 · nothing deleted" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
           <mxGeometry x="310" y="350" width="230" height="95" as="geometry" />
         </mxCell>
 

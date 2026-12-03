@@ -10,9 +10,9 @@ describes how it is built.
 > for the bucket copy. Working and tested: read-only data in both regions
 > (buckets `bmd-hpc-data-europe-west4`, main, filled by hand, and
 > `-europe-west1`, copied by bmd-ansible `hpc_data_sync`); job output end to
-> end on the node (Prolog, 2-minute copy, requeue restore, Epilog). Being
-> tested: the pull to on-prem (bmd-ansible `hpc_results_pull`, into
-> `/srv/cloud-results` on the login node for now). Not yet: publishing
+> end on the node (Prolog, 2-minute copy, requeue restore, Epilog); the
+> pull to on-prem (bmd-ansible `hpc_results_pull`), moved on 2026-12-03 from
+> a test folder on the login node to `/mnt/shared/cloud_results`. Not yet: publishing
 > from on-prem NFS into the main bucket, the `cli_filter`. Job inputs
 > (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
 > tasks), 4 uploads at once, 5 GB inputs, one shared read-only copy per
@@ -34,7 +34,7 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 |---|---|---|
 | **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; published as versions (by hand for now, later from NFS) | on-prem → cloud, by admins |
 | **A job's own inputs** | `#BB_LUA stage_in` in the job script: the controller sends the folder to the inputs bucket while the job is pending, the node unpacks it into `/scratch/<jobid>/_inputs/` (below) | on-prem → cloud, per job, by the user |
-| **Outputs** | `/scratch/<jobid>/` → results bucket (every 2 min, at the end, at preemption) → login node pulls into `<dest>/<user>/<jobid>/` (test: `/srv/cloud-results`; later `/mnt/shared/tmp/cloud-results`) | cloud → on-prem, automatic |
+| **Outputs** | `/scratch/<jobid>/` → results bucket (every 2 min, at the end, at preemption) → login node pulls into `/mnt/shared/cloud_results/<user>/<jobid>/` | cloud → on-prem, automatic |
 
 ## For users
 
@@ -88,9 +88,11 @@ is preempted. Data reaches cloud jobs and comes back three ways:
   (an extra step inside the job, on its node; Ctrl-C ends only the `tail`).
   The pulled copy on-prem follows with `tail -F` (capital F: the file is
   replaced, not appended), in chunks every 2-4 minutes.
-- **Results** appear in `<dest>/<user>/<jobid>/` on-prem within a few
-  minutes, also while the job runs. They are kept there; the bucket copy is
-  deleted after 30 days.
+- **Results** appear in `/mnt/shared/cloud_results/$USER/<jobid>/` on-prem
+  within a few minutes, also while the job runs: on the login node and the
+  on-prem compute nodes. Only you can see your folder (`ls
+  /mnt/shared/cloud_results` itself says `Permission denied`, on purpose).
+  They are kept there; the bucket copy is deleted after 30 days.
 
 ## Job inputs: `#BB_LUA stage_in`
 
@@ -228,7 +230,7 @@ cloud node                                       creates          copies /scratc
                                                  /scratch/<id>,   to the cloud every    deletes
                                                  unpacks inputs   2 minutes             /scratch/<id>
 
-login node                                                        results appear in /srv/cloud-results/<you>/<id>/
+login node                                                        results appear in /mnt/shared/cloud_results/<you>/<id>/
                                                                   (also while the job still runs)
 ```
 
@@ -377,8 +379,8 @@ changed to the results bucket every 2 minutes, except `_inputs/`.
 ### 5. Results on-prem
 
 ```
-ls -la /srv/cloud-results/$USER/$id/
-cat /srv/cloud-results/$USER/$id/out.txt /srv/cloud-results/$USER/$id/result.txt
+ls -la /mnt/shared/cloud_results/$USER/$id/
+cat /mnt/shared/cloud_results/$USER/$id/out.txt /mnt/shared/cloud_results/$USER/$id/result.txt
 ```
 
 The login node fetches results from the bucket every 2 minutes, so a file
@@ -386,8 +388,9 @@ written on the node shows up here within about 4 minutes, while the job
 is still running too. Good: `out.txt` and `result.txt`, owned by you, no
 `_inputs`. Your inputs never come back; you still have the originals.
 
-`/srv/cloud-results` is the test location; the final one is not decided
-yet.
+`/mnt/shared/cloud_results` is a share on the storage server, mounted on
+the login node and the on-prem compute nodes. Your folder in it is yours
+only (0700); you can't list the others'.
 
 ### 6. The end
 
@@ -398,7 +401,7 @@ sacct -j $id -o JobID,State,ExitCode,Elapsed,NodeList
 Good: `COMPLETED` and `0:0`. The node makes a last copy of
 `/scratch/<id>/`, then deletes it, inputs included. The VM is deleted by
 Slurm after a few idle minutes. A few minutes later the final files are in
-`/srv/cloud-results/$USER/$id/`, and they stay there until you delete
+`/mnt/shared/cloud_results/$USER/$id/`, and they stay there until you delete
 them. In the cloud: the results bucket keeps its copy 30 days; your input
 archive stays 7 days after the last job used it, so jobs submitted again
 with the same folder don't send it again.
@@ -421,7 +424,7 @@ doesn't show up as `FAILED`, it stays held (steps 2 and 3).
 | `PD`, held, `launch failed requeued held` | the node couldn't prepare the job (step 3) | send the admins the job ID |
 | job fails with `Permission denied` or `Read-only file system` on a file in `_inputs/` | inputs are read-only | copy that file into the job's folder first (`cp _inputs/x/file .`) and use the copy |
 | `R`, but `_inputs/<name>` is old | you edited the folder less than a minute before `sbatch` | wait a minute after editing, submit again |
-| no `/srv/cloud-results/$USER/$id/` | not fetched yet (up to 4 min) or output not under `/scratch/<id>/` | wait; check `-o` and `--chdir` in the script |
+| no `/mnt/shared/cloud_results/$USER/$id/` | not fetched yet (up to 4 min) or output not under `/scratch/<id>/` | wait; check `-o` and `--chdir` in the script |
 
 ## For admins: how it works
 
@@ -489,7 +492,7 @@ Users only see files; no `gs://` in their tools.
  shutdown hook (preemption, ~25 s)          ──►   last copy
  Epilog: final copy, delete local           ──►   (on failure: keep local, timer retries)
 
- login node (root timer, every 2 min) ◄── pull into <dest>/<user>/<jobid>/   (one way, nothing deleted)
+ login node (root timer, every 2 min) ◄── pull into /mnt/shared/cloud_results/<user>/<jobid>/   (one way, nothing deleted)
 ```
 
 The node that runs the job copies it; nothing on-prem copies from nodes.
@@ -585,7 +588,7 @@ state=resume`, then `scontrol release <id>`.
 | shared input copies, `/scratch/.inputs/` on the node | Prolog of a later job (make room) | only when a new copy doesn't fit: copies no running job uses go first, least recently used first. Otherwise they stay until the node is deleted |
 | the node | Slurm (suspend) | idle for a while |
 | results bucket | bucket lifecycle | 30 days after last write |
-| on-prem results (`<dest>/<user>/`) | only the user | never automatically |
+| on-prem results (`/mnt/shared/cloud_results/<user>/`) | only the user | never automatically |
 | on-prem input folders (`/mnt/shared/tmp`) | only the user | never; the controller only reads them |
 
 ### Who can read what

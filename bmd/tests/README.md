@@ -41,7 +41,7 @@ sbatch perftest.sh                    # 1 node
 sbatch -N 10 perftest-n.sh            # 10 nodes
 ```
 
-Results in `/srv/cloud-results/$USER/<jobid>/perftest.txt` (or
+Results in `/mnt/shared/cloud_results/$USER/<jobid>/perftest.txt` (or
 `perftest-n.txt`) after the job ends.
 
 **On another cluster:** make the data with
