@@ -40,7 +40,7 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 
 | What | Path | Direction |
 |---|---|---|
-| **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; one copy of the on-prem shares, published from NFS by admins (Semaphore, while no cloud node is up) | on-prem → cloud, by admins |
+| **Shared reference data** (datasets, DBs, models) | data bucket per region, mounted read-only on `/mnt/shared` on every cloud node; one copy of the on-prem shares, published from NFS by admins (Semaphore) | on-prem → cloud, by admins |
 | **A job's own inputs** | `#BB_LUA stage_in` in the job script: the controller sends the folder to the inputs bucket while the job is pending, the node unpacks it into `/scratch/<jobid>/_inputs/` (below) | on-prem → cloud, per job, by the user |
 | **Outputs** | `/scratch/<jobid>/` → results bucket (every 2 min, at the end, at preemption) → login node pulls into `/mnt/shared/cloud_results/<user>/<jobid>/` | cloud → on-prem, automatic |
 
@@ -513,10 +513,11 @@ on-prem compute node, uploads the on-prem data to the main data bucket),
 
 ```
 Semaphore "Publish data to cloud" (bmd-ansible playbook hpc_data_publish_playbook.yml, role hpc_data_publish)
-  1. stops if a cloud node is up (sinfo); picks an idle on-prem upload node (today hq-gpu-00)
+  1. warns about cloud nodes that are up (sinfo); picks an idle on-prem upload node (today hq-gpu-00)
   2. upload node: /mnt/shared/<folder> ──gcloud storage rsync──► gs://bmd-hpc-data-europe-west4/data/<folder>/
                   (all of datasets, db, models, or chosen folders, e.g. datasets/proteinX)
-the other regions' buckets: filled separately (not by the publish)
+playbook hpc_data_sync_playbook.yml (run after a publish; role hpc_data_sync)
+  3. operator:    gs://bmd-hpc-data-europe-west4/data/ ──rsync inside Google──► gs://bmd-hpc-data-<region>/data/ (every other region)
 cloud node:   gs://bmd-hpc-data-<its region>/data/ ──gcsfuse, read-only, mounted by root at boot──► /mnt/shared
 ```
 
@@ -529,14 +530,17 @@ on-prem** (inside the published folder only). The upload uses the
 the operator sends it to the upload node over SSH on stdin, where it stays
 in memory, readable only by the account that reads the shares (`bmd`), for
 the upload. A run cut off by a token's hour is
-finished by the next one.
+finished by the next one. The copy to the other regions (`hpc_data_sync`)
+works the same way between buckets, inside Google.
 
-**Why publish only while no cloud node is up:** a node caches the data's
-file list for its whole life (fast `ls`/`stat`; each request to the bucket
-costs 40-50 ms). Changing the data under a running node would give its jobs
-a mix of old and new files, or read errors. Nodes are deleted a few minutes
-after their last job, so a quiet moment (e.g. a weekend) is easy to find;
-`-e hpc_data_publish_force=true` overrides the check.
+**Cloud nodes that are up during a publish or copy:** a warning, not a
+stop. A node caches the data's file list for its whole life (fast
+`ls`/`stat`; each request to the bucket costs 40-50 ms), so it keeps the
+view it had at boot: it doesn't see new files, and its jobs may get read
+errors on files that are changed or deleted meanwhile. Adding files is
+harmless. New nodes see the new data, and nodes are deleted a few minutes
+after their last job. Both playbooks list the nodes that were up
+(`WARNING: cloud nodes are up: ...`).
 
 **Safety:** a share that isn't mounted, or a folder that's missing, empty or
 unreadable, on the upload node is refused (it would delete its cloud copy).
