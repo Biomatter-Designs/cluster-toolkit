@@ -34,7 +34,8 @@ describes how it is built.
 > dead VM wrote), the hourly inputs cleanup (2026-12-03: 8 manifests of
 > finished jobs removed, archives kept). Jobs that run on-prem or in the
 > cloud (2026-12-04: job 750 on-prem with inputs, job 759 sent to the cloud
-> with on-prem full, results in the same folder); a private `/tmp` per job.
+> with on-prem full, results in the same folder, job 762 requeued on-prem
+> and resumed after step 11); a private `/tmp` per job.
 > Paths marked *TBD* are still open.
 
 Diagram: [running-jobs.drawio](running-jobs.drawio) (open in draw.io).
