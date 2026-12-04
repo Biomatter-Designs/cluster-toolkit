@@ -82,6 +82,12 @@ is preempted. Data reaches cloud jobs and comes back three ways:
 
   Interactively: `srun --chdir="/scratch/$SLURM_JOB_ID" ...` from the
   `salloc` shell, and `--chdir=/scratch` on any `srun --jobid ... --overlap`.
+- **`/tmp` is the job's own, and thrown away at the end** (on-prem and
+  cloud nodes): each job sees an empty, private `/tmp` (and `/dev/shm`) on
+  the node's local disk, fast, invisible to other jobs, deleted when the
+  job ends. Use it for temporary files (`--tmp /tmp`, `$TMPDIR`); copy
+  what you want to keep to `/scratch/$SLURM_JOB_ID` (cloud) or your NFS
+  folder (on-prem) before the job ends.
 - **Keep the log of every run:** a requeued job starts again with the same
   output file. Slurm's default (`--open-mode=truncate`) empties it at
   start, so the first run's lines, restored from the bucket, would be lost;
