@@ -12,6 +12,8 @@ here is installed or run automatically; each is run by hand when needed.
 | `perftest-n.sh` | the same on N nodes at once, with total and per-node numbers |
 | [disk-benchmark.md](disk-benchmark.md) | boot disk speed: pd-balanced vs Hyperdisk at three settings (2026-11-25) |
 | `disk_bench.sh` | the fio script behind it |
+| [nfs-vs-local.md](nfs-vs-local.md) | on-prem node `hq-gpu-00`: local disk vs NFS (2026-12-04) |
+| `nfs-bench.sh` | the script behind it (fio plus a small-file test) |
 
 ## Read speed of `/mnt/shared`
 
