@@ -20,7 +20,9 @@ describes how it is built.
 > results folder (`#BB_LUA results`, 2026-12-03: copied to a new folder,
 > an unusable folder reported in `NOT-COPIED.txt`, a wrong line refused at
 > `sbatch`); publishing from on-prem NFS into the data buckets (one live
-> `data/` copy instead of versions; written 2026-12-03, not tested yet).
+> `data/` copy instead of versions, 2026-12-04: published from `hq-gpu-00`
+> via Semaphore, copied to `europe-west1`, mounted by nodes from the new
+> images in both regions).
 > Job inputs
 > (`#BB_LUA stage_in`): working end to end (jobs 368, 369), arrays (20
 > tasks), 4 uploads at once, 5 GB inputs, one shared read-only copy per
