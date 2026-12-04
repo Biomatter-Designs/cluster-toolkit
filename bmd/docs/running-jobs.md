@@ -32,8 +32,10 @@ describes how it is built.
 > back), a lost VM (job 622, 2026-12-03, VM deleted mid-job: Slurm noticed
 > after ~5.5 min, the job went on on another node after the last step the
 > dead VM wrote), the hourly inputs cleanup (2026-12-03: 8 manifests of
-> finished jobs removed, archives kept). Paths marked *TBD* are
-> still open.
+> finished jobs removed, archives kept). Jobs that run on-prem or in the
+> cloud (2026-12-04: job 750 on-prem with inputs, job 759 sent to the cloud
+> with on-prem full, results in the same folder); a private `/tmp` per job.
+> Paths marked *TBD* are still open.
 
 Diagram: [running-jobs.drawio](running-jobs.drawio) (open in draw.io).
 
@@ -170,6 +172,57 @@ permission), nothing is copied there and
 `/mnt/shared/cloud_results/$USER/<jobid>.NOT-COPIED.txt` says why. The
 results stay in the cloud for 30 days, and the copy is tried again every 2
 minutes: once you fix the folder, they arrive and the note goes away.
+
+## Jobs that run on-prem or in the cloud
+
+Send a job to an on-prem **and** a cloud partition, and Slurm runs it
+on-prem if a node is free, otherwise in the cloud. The **same script**
+works on both, because on-prem nodes give such a job the cloud layout:
+
+```
+#!/bin/bash -l
+#SBATCH -p hq2080tig11r,gcp-euw4-8c32rspot           # on-prem first, the cloud when on-prem is full
+#BB_LUA stage_in /mnt/shared/tmp/me/projectA          # inputs → _inputs/projectA/
+#BB_LUA results /mnt/shared/projects/RAD-2057/runs    # optional; default cloud_results/me/
+cd "/scratch/$SLURM_JOB_ID"
+my-tool --input _inputs/projectA/x.pdb --tmp /tmp --out result.csv
+```
+
+`sbatch` says `cloud job: runs on-prem if a node is free, otherwise in the
+cloud; the same /scratch/$SLURM_JOB_ID layout on both`, and sets
+`--chdir=/scratch`, `-o /scratch/%j/slurm-%j.out` and `--open-mode=append`
+for you, as for cloud jobs.
+
+| | On-prem node | Cloud node |
+|---|---|---|
+| your job works in | `/scratch/<jobid>/`, the node's local disk | `/scratch/<jobid>/`, the node's local disk |
+| inputs (`_inputs/<name>/`) | copied from the NFS folder when the job starts, read-only, once per node | sent while the job is pending, read-only, once per node |
+| results | copied to the results folder every 2 min and at the end | copied home every 2 min and at the end |
+| results appear in | `cloud_results/<you>/<jobid>/` or your `results` folder, within ~2 min | the same folder, within ~4 min |
+| `/tmp` | private, local, deleted at the end | private, local, deleted at the end |
+| `/mnt/shared/{datasets,db,models}` | the on-prem shares (live) | the published copy (as of the last publish) |
+
+- **Ask for what both sides have,** or Slurm can use only one: e.g.
+  `--gres=gpu:1` without a GPU type, CPUs and memory that fit both node
+  types (`sinfo -o "%P %c %m %G"` shows them).
+- **Several nodes** (`-N 2`): the first node's files go to
+  `<results>/<jobid>/`, every other node's to
+  `<results>/<jobid>/_nodes/<node>/`, on both sides.
+- **Inputs are read when the job starts** (on-prem) or while it's pending
+  (cloud): don't change the folder until the job runs.
+- **After a requeue** (node failure, preemption, `scontrol requeue`) a job
+  may continue **on the other side**:
+  - same side, or cloud → on-prem: it continues from its earlier files
+    (cloud → on-prem: up to ~4 minutes behind);
+  - **on-prem → cloud: it starts over.** The cloud can't see what the
+    on-prem run wrote. Those files stay in the results folder, but files
+    the new run writes with the same name, **the log included**, replace
+    them.
+  - **Jobs that resume from checkpoints should therefore go to one side
+    only** (`-p` with only on-prem or only cloud partitions).
+- Jobs with **only** on-prem partitions are not affected by any of this:
+  they work on NFS as always. For fast temporary space they can use the
+  private `/tmp` and copy their results out at the end.
 
 ## Job inputs: `#BB_LUA stage_in`
 
